@@ -7,6 +7,7 @@ import {
 import { allViews, allControls } from "../access";
 import { CardIcon, CardTitle } from "./CardPresentation";
 import { DeviceArtwork } from "./DeviceArtwork";
+import { RoutineScenes, type SceneSelection } from "./RoutineScenes";
 import { LightColor } from "../LightColor";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -453,7 +454,7 @@ export function SceneEditor({
   offline: boolean;
   close: () => void;
   saved: (deleted?: boolean) => Promise<void>;
-  routine?: { label: string; persisted: boolean };
+  routine?: { label: string; persisted: boolean } & SceneSelection;
   persist?: (draft: Omit<Draft, "preserved">) => Promise<void>;
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
@@ -472,7 +473,8 @@ export function SceneEditor({
   useEffect(() => {
     if (routine) title.current?.focus();
   }, [step, !!routine]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty =
+    !!routine?.ids.length || JSON.stringify(draft) !== JSON.stringify(initial);
   const exit = () => {
     if (
       !busy &&
@@ -601,7 +603,7 @@ export function SceneEditor({
       <ol className="scene-steps">
         {[
           t("Navn og ikon", "Name and icon"),
-          t("Enheter", "Devices"),
+          routine ? t("Valg", "Actions") : t("Enheter", "Devices"),
           t("Se over", "Review"),
         ].map((label, i) =>
           routine && i === 0 ? null : (
@@ -661,13 +663,16 @@ export function SceneEditor({
               <p className="scene-explainer">
                 {t(
                   routine
-                    ? `Velg hva hjemmet skal gjøre når du aktiverer ${routine.label}. Enheter du ikke velger, beholdes som de er.`
+                    ? "Velg scener, enheter eller begge deler. Scenene kjøres etter enhetsvalgene, i rekkefølgen du legger dem til."
                     : "Velg enheter og ønsket tilstand. Ingenting i hjemmet endres mens du redigerer.",
                   routine
-                    ? `Choose what your home should do when you activate ${routine.label}. Devices you do not select stay as they are.`
+                    ? "Choose scenes, devices or both. Scenes run after your device settings, in the order you add them."
                     : "Choose devices and target settings. Nothing in your home changes while editing.",
                 )}
               </p>
+              {routine && (
+                <RoutineScenes home={home} lang={lang} {...routine} />
+              )}
               <div className="scene-search">
                 <Search size={18} />
                 <input
@@ -693,7 +698,7 @@ export function SceneEditor({
                 </select>
               </div>
               <div className="scene-device-list">
-                {!candidates.length && (
+                {!candidates.length && !routine?.ids.length && (
                   <p role="status">
                     {t(
                       "Ingen støttede enheter er tilgjengelige. Du kan velge en eksisterende rutine i stedet.",
@@ -945,6 +950,15 @@ export function SceneEditor({
                     </span>
                   </li>
                 ))}
+                {routine?.ids.map((id) => (
+                  <li key={id}>
+                    <strong>
+                      {home.controls.find((c) => c.id === id)?.name ||
+                        t("Mangler scene", "Missing scene")}
+                    </strong>
+                    <span>{t("Aktiver scene", "Activate scene")}</span>
+                  </li>
+                ))}
               </ul>
               <p className="scene-explainer">
                 {t(
@@ -1045,7 +1059,10 @@ export function SceneEditor({
                 busy ||
                 offline ||
                 !draft.name.trim() ||
-                (step === 1 && !selected.length && !draft.preserved.length)
+                (step === 1 &&
+                  !selected.length &&
+                  !draft.preserved.length &&
+                  !routine?.ids.length)
               }
               onClick={() => setStep(step + 1)}
             >

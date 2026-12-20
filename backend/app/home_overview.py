@@ -39,13 +39,25 @@ class RoomViewPreferences(BaseModel):
     hidden: list[str] = Field(default_factory=list, max_length=500)
 
 
+ModeControlId = Annotated[str, Field(min_length=1, max_length=200)]
+
+
 class ModeBinding(BaseModel):
     model_config = {"extra": "forbid"}
-    control_id: str | None = Field(default=None, max_length=200)
+    control_id: ModeControlId | None = None
+    scene_ids: list[ModeControlId] = Field(default_factory=list, max_length=15)
 
 
 class Confirmation(BaseModel):
     confirmed: Literal[True]
+    target_ids: list[ModeControlId] | None = Field(default=None, max_length=16)
+
+
+def mode_targets(binding: str | list[str] | None) -> list[str]:
+    """Existing single-action modes are stored as a control ID or null."""
+    if isinstance(binding, list):
+        return binding
+    return [binding] if binding else []
 
 
 RoomImageBank = Literal[
@@ -405,9 +417,12 @@ def home_router(store, user, ha, settings):
         pref["cameras"] = [id for id in pref["cameras"] if id in allowed]
         if pref.get("energy") not in allowed:
             pref["energy"] = None
+        modes = json.loads(store.get("home_modes", "{}")) if all_views(current) else {}
+        actions = {mode: mode_targets(binding) for mode, binding in modes.items()}
         return {
             **pref,
-            "modes": json.loads(store.get("home_modes", "{}")) if all_views(current) else {},
+            "modes": {mode: ids[0] if ids else None for mode, ids in actions.items()},
+            "mode_scenes": {mode: ids[1:] for mode, ids in actions.items() if len(ids) > 1},
             "images": {id: images.get(id, False) for id in ha.areas},
             "icons": {
                 id: store.get("room_image:" + id).removeprefix("icon:")
@@ -453,19 +468,36 @@ def home_router(store, user, ha, settings):
         store.set(f"room_view:{current['id']}:{id}", body.model_dump_json())
         return body.model_dump()
 
+    def mode_controls(ids: list[str]):
+        controls = {key: c for c in ha.controls() for key in (c.id, c.entity_id)}
+        targets = []
+        seen = set()
+        for index, key in enumerate(ids):
+            c = controls.get(key)
+            if not c:
+                raise HTTPException(404, "entity_not_found")
+            if c.domain != "scene" and (index > 0 or c.domain not in {"automation", "script"}):
+                raise HTTPException(422, "invalid_mode")
+            if c.entity_id in seen:
+                raise HTTPException(422, "duplicate_mode_action")
+            seen.add(c.entity_id)
+            targets.append(c)
+        return targets
+
     @router.put("/modes/{mode}")
     async def bind_mode(
         mode: Literal["home", "away", "night", "holiday"], body: ModeBinding, current=Depends(user)
     ):
         admin(current)
-        if body.control_id and control(body.control_id).domain not in {"scene", "script", "automation"}:
+        if not body.control_id and body.scene_ids:
             raise HTTPException(422, "invalid_mode")
+        ids = [c.id for c in mode_controls([body.control_id, *body.scene_ids])] if body.control_id else []
         # Read and write under one transaction to preserve concurrent edits to other modes.
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT value FROM settings WHERE key='home_modes'").fetchone()
             modes = json.loads(row[0]) if row else {}
-            modes[mode] = body.control_id
+            modes[mode] = ids if len(ids) > 1 else ids[0] if ids else None
             db.execute("INSERT OR REPLACE INTO settings VALUES ('home_modes',?)", (json.dumps(modes),))
         return {"saved": True}
 
@@ -473,24 +505,27 @@ def home_router(store, user, ha, settings):
     async def run_mode(
         mode: Literal["home", "away", "night", "holiday"], body: Confirmation, current=Depends(user)
     ):
-        id = json.loads(store.get("home_modes", "{}")).get(mode)
-        if not id:
+        ids = mode_targets(json.loads(store.get("home_modes", "{}")).get(mode))
+        if not ids:
             raise HTTPException(409, "mode_not_configured")
-        c = control(id)
-        if not ha.connected or c.availability != "available":
+        # Older clients can only show and confirm a single action. Do not run
+        # additional scenes unseen, or a different list changed by another user.
+        if body.target_ids != ids and (body.target_ids is not None or len(ids) > 1):
+            raise HTTPException(409, "mode_changed")
+        targets = mode_controls(ids)
+        if not ha.connected or any(c.availability != "available" for c in targets):
             raise HTTPException(409, "device_unavailable")
-        if c.domain not in {"scene", "script", "automation"}:
-            raise HTTPException(422, "invalid_mode")
         if settings.mode == "demo":
             return {"status": "simulated"}
         try:
-            await ha.request(
-                "call_service",
-                domain=c.domain,
-                service="trigger" if c.domain == "automation" else "turn_on",
-                target={"entity_id": c.entity_id},
-                service_data={"skip_condition": False} if c.domain == "automation" else {},
-            )
+            for c in targets:
+                await ha.request(
+                    "call_service",
+                    domain=c.domain,
+                    service="trigger" if c.domain == "automation" else "turn_on",
+                    target={"entity_id": c.entity_id},
+                    service_data={"skip_condition": False} if c.domain == "automation" else {},
+                )
             return {"status": "accepted_unconfirmed"}
         except (HAError, TimeoutError):
             raise HTTPException(504, "command_unconfirmed_do_not_retry_automatically") from None

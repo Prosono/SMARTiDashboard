@@ -54,6 +54,7 @@ from .system_operations import system_operations_router
 from .system_settings import system_settings_router
 from .vehicle import vehicle_router
 from .wireless_setup import WirelessSetup
+from .zwave_updates import ZWaveUpdates
 
 
 class Credentials(BaseModel):
@@ -206,6 +207,7 @@ def create_app(
     remote_surface=False,
     console_settings=None,
     support_identity=None,
+    management=None,
 ):
     settings = settings or Settings()
     settings.validate_runtime()
@@ -258,7 +260,7 @@ def create_app(
                 if remote_task is None or remote_task.done():
                     from .remote_runtime import run_remote
 
-                    remote_task = asyncio.create_task(run_remote(settings, ha, app.state.remote))
+                    remote_task = asyncio.create_task(run_remote(settings, ha, app.state.remote, management))
 
         app.state.start_remote = start_remote
         try:
@@ -277,7 +279,7 @@ def create_app(
             if not mobile_only and not remote_surface:
                 energy_task = asyncio.create_task(energy_platform.run())
                 power_guard_task = asyncio.create_task(power_guard.run())
-                releases_task = asyncio.create_task(management.update_approval.run())
+                releases_task = asyncio.create_task(management.update_approval.run(management.zwave.check))
             yield
         finally:
             if power_guard_task:
@@ -456,7 +458,11 @@ def create_app(
     app.include_router(access_router(store, admin))
     if not mobile_only:
         app.include_router(remote_router(console_settings or settings, admin, via_remote=remote_surface))
-    management = Management(ha, store, settings)
+    # The ingress and remote listeners manage the same hub. Share pending
+    # installs and locks, including checks made while the other UI is open.
+    if management is None:
+        zwave = ZWaveUpdates(console_settings or settings, ha, store, resetting)
+        management = Management(ha, store, settings, zwave)
     app.state.management = management
     if settings.ingress and settings.remote_identity_file:
         from .mobile_push import install_local_push

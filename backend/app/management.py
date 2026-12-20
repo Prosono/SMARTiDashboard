@@ -96,8 +96,10 @@ def brand(value):
 
 
 class Management:
-    def __init__(self, ha, store, settings):
+    def __init__(self, ha, store, settings, zwave):
         self.ha, self.store = ha, store
+        self.zwave = zwave
+        self.install_lock = asyncio.Lock()
         self.demo = settings.mode == "demo"
         self.lock = asyncio.Lock()
         self.pending_updates = {}
@@ -698,28 +700,47 @@ def management_router(service, admin):
         await m.update_approval.refresh()
         return m.updates()
 
+    async def install_candidate(entity_id, body):
+        m.connected()
+        if not m.demo:
+            states = await m.ws("get_states")
+            if not any(s["entity_id"] == entity_id for s in states):
+                raise HTTPException(409, "update_changed")
+            for s in states:
+                if s["entity_id"].startswith("update."):
+                    m.ha.states[s["entity_id"]] = s
+        await m.update_approval.refresh(force=True)
+        item = next((u for u in m.updates() if u["entity_id"] == entity_id), None)
+        if (
+            not item
+            or not item["can_install"]
+            or item["state"] != "on"
+            or item["in_progress"]
+            or item["pending"]
+            or body.version != item["latest_version"]
+        ):
+            raise HTTPException(409, "update_changed")
+        if body.backup and not item["can_backup"]:
+            raise HTTPException(422, "backup_unsupported")
+        return item
+
     @router.post("/updates/{entity_id}/install")
     async def install(entity_id: str, body: InstallBody):
-        async with m.lock:
-            m.connected()
-            if not m.demo:
-                states = await m.ws("get_states")
-                for s in states:
-                    if s["entity_id"].startswith("update."):
-                        m.ha.states[s["entity_id"]] = s
-            await m.update_approval.refresh(force=True)
-            item = next((u for u in m.updates() if u["entity_id"] == entity_id), None)
-            if (
-                not item
-                or not item["can_install"]
-                or item["state"] != "on"
-                or item["in_progress"]
-                or item["pending"]
-                or body.version != item["latest_version"]
+        async with m.install_lock:
+            item = await install_candidate(entity_id, body)
+            if item["component"] and m.zwave.enabled:
+                await m.zwave.before_install(body.version if item["component"] == "core" else None)
+                # A dependency may take minutes. Recheck version, progress and
+                # server approval immediately before dispatching the original request.
+                fresh = await install_candidate(entity_id, body)
+                if fresh["component"] != item["component"]:
+                    raise HTTPException(409, "update_changed")
+                item = fresh
+            registry = getattr(m.ha, "entities", {}).get(entity_id, {})
+            if registry.get("platform") == "hassio" and m.zwave.active(
+                str(registry.get("unique_id", "")).removesuffix("_version_latest")
             ):
-                raise HTTPException(409, "update_changed")
-            if body.backup and not item["can_backup"]:
-                raise HTTPException(422, "backup_unsupported")
+                raise HTTPException(409, "zwave_update_required")
             if m.demo:
                 return {"status": "simulated"}
             m.pending_updates[entity_id] = (body.version, time.monotonic())

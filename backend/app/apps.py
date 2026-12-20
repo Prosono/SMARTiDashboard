@@ -58,7 +58,7 @@ class Repository(BaseModel):
 def apps_router(m, admin, settings, *, launch_console=None, local_ingress=False):
     router = APIRouter(prefix="/api/manage/apps", dependencies=[Depends(admin)])
     supervisor = Supervisor(settings)
-    lock = asyncio.Lock()
+    lock = m.zwave.lock
     catalog_lock = asyncio.Lock()
     last_catalog_attempt = None
     catalog_checked_at = None
@@ -172,7 +172,20 @@ def apps_router(m, admin, settings, *, launch_console=None, local_ingress=False)
         await own_slug()
         await refresh_catalog()
         info = await self_update_info()
-        return {**info, "checked_at": catalog_checked_at, "check_error": catalog_check_error}
+        target = None
+        if m.zwave.enabled and m.ha.connected:
+            await m.update_approval.refresh()
+            if m.ha.connected:
+                target = next(
+                    (
+                        row["latest_version"]
+                        for row in m.updates()
+                        if row["component"] == "core" and row["state"] == "on" and row["can_install"]
+                    ),
+                    None,
+                )
+        status = await m.zwave.check(target, preview=True)
+        return {**info, "checked_at": catalog_checked_at, "check_error": catalog_check_error, "zwave": status}
 
     @router.post("/self-update")
     async def self_update(body: AppAction, current=Depends(admin)):
@@ -343,7 +356,7 @@ def apps_router(m, admin, settings, *, launch_console=None, local_ingress=False)
                 raise HTTPException(409, "no_update")
             if body.action in {"install", "update"}:
                 await supervisor.request("GET", f"/store/addons/{slug}/availability")
-            if any(i["slug"] == slug and i["status"] == "accepted" for i in rows()):
+            if m.zwave.active(slug) or any(i["slug"] == slug and i["status"] == "accepted" for i in rows()):
                 raise HTTPException(409, "app_operation_active")
             update_entity = None
             if self_update:

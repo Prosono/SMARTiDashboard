@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, LayoutGrid, Plus } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Clapperboard,
+  LayoutGrid,
+  Plus,
+} from "lucide-react";
 import { api, ApiError } from "../api";
 import type { Home } from "../types";
 import { EntityPicker } from "../manage/EntityPicker";
 import { SettingsDialog } from "./SettingsDialog";
 import { SceneEditor, type SceneDraft } from "./Scenes";
+import { RoutineScenes } from "./RoutineScenes";
 import { usable } from "./homeModel";
 import "./homeModeSetup.css";
 
@@ -38,8 +45,11 @@ export function HomeModeSetup({
     },
     [],
   );
-  const [view, setView] = useState<"choice" | "existing" | "create">("choice");
+  const [view, setView] = useState<"choice" | "existing" | "scenes" | "create">(
+    "choice",
+  );
   const [selected, setSelected] = useState("");
+  const [sceneIds, setSceneIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const created = useRef<string | null>(null);
@@ -52,10 +62,15 @@ export function HomeModeSetup({
     preserved: [],
   }));
   const routines = home.controls.filter((c) =>
-    ["scene", "script", "automation"].includes(c.domain),
+    ["script", "automation"].includes(c.domain),
   );
+  const hasScenes = home.controls.some((c) => c.domain === "scene");
   const selectedControl = routines.find((c) => c.entity_id === selected);
   const disconnected = offline || !home.connected;
+  const selection = { ids: sceneIds, onChange: setSceneIds };
+  const actions = selectedControl
+    ? [selectedControl.id, ...sceneIds]
+    : sceneIds;
   async function refresh() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["home"] }),
@@ -64,11 +79,21 @@ export function HomeModeSetup({
     ]);
     saved();
   }
-  async function bind(id: string, signal?: AbortSignal) {
-    await api(`home/modes/${mode}`, "PUT", { control_id: id }, signal);
+  async function bind([id, ...scenes]: string[], signal?: AbortSignal) {
+    if (!id) throw new Error("missing_routine");
+    await api(
+      `home/modes/${mode}`,
+      "PUT",
+      { control_id: id, scene_ids: scenes },
+      signal,
+    );
   }
   async function persist(draft: Omit<SceneDraft, "preserved">) {
     try {
+      if (!Object.keys(draft.entities).length) {
+        // A routine consisting only of scenes needs no new HA scene.
+        return await bind(sceneIds);
+      }
       if (!created.current) {
         const result = await api<{ id: string }>(
           "scenes",
@@ -96,7 +121,7 @@ export function HomeModeSetup({
             (c) => c.domain === "scene" && c.entity_id === scene.entity_id,
           );
           if (control) {
-            await bind(control.id, signal);
+            await bind([control.id, ...sceneIds], signal);
             return;
           }
         }
@@ -138,7 +163,7 @@ export function HomeModeSetup({
         home={home}
         lang={lang}
         offline={disconnected}
-        routine={{ label, persisted }}
+        routine={{ label, persisted, ...selection }}
         persist={persist}
         close={close}
         saved={refresh}
@@ -150,6 +175,7 @@ export function HomeModeSetup({
       lang={lang}
       busy={busy}
       compact
+      phoneSafeArea
       onClose={close}
     >
       <div className="home-mode-setup">
@@ -171,9 +197,31 @@ export function HomeModeSetup({
                 <strong>{t("Lag ny rutine", "Create routine")}</strong>
                 <small>
                   {t(
-                    "Velg enheter og hva de skal gjøre.",
-                    "Choose devices and what they should do.",
+                    "Velg enheter og legg til scener.",
+                    "Choose devices and add scenes.",
                   )}
+                </small>
+              </span>
+              <ChevronRight size={18} />
+            </button>
+            <button
+              className="home-mode-choice"
+              disabled={disconnected || !hasScenes}
+              onClick={() => setView("scenes")}
+            >
+              <Clapperboard size={22} />
+              <span>
+                <strong>{t("Bruk scener", "Use scenes")}</strong>
+                <small>
+                  {hasScenes
+                    ? t(
+                        "Velg én eller flere eksisterende scener.",
+                        "Choose one or more existing scenes.",
+                      )
+                    : t(
+                        "Ingen scener å velge ennå.",
+                        "No scenes to choose yet.",
+                      )}
                 </small>
               </span>
               <ChevronRight size={18} />
@@ -191,8 +239,8 @@ export function HomeModeSetup({
                 <small>
                   {routines.length
                     ? t(
-                        "Bruk en rutine du allerede har.",
-                        "Use a routine you already have.",
+                        "Velg et skript eller en automasjon.",
+                        "Choose a script or an automation.",
                       )
                     : t(
                         "Ingen rutiner å velge ennå.",
@@ -210,6 +258,8 @@ export function HomeModeSetup({
               disabled={busy}
               onClick={() => {
                 setView("choice");
+                setSelected("");
+                setSceneIds([]);
                 setError("");
               }}
             >
@@ -217,29 +267,49 @@ export function HomeModeSetup({
               {t("Tilbake", "Back")}
             </button>
             <p>
-              {t(
-                `Velg rutinen som skal kjøres i ${label}-modus.`,
-                `Choose the routine to run in ${label} mode.`,
-              )}
+              {view === "scenes"
+                ? t(
+                    "Scenene kjøres i rekkefølgen du legger dem til.",
+                    "Scenes run in the order you add them.",
+                  )
+                : t(
+                    `Velg rutinen som skal kjøres i ${label}-modus.`,
+                    `Choose the routine to run in ${label} mode.`,
+                  )}
             </p>
             <fieldset disabled={busy || disconnected}>
-              <EntityPicker
-                value={selected}
-                onChange={setSelected}
-                choices={routines}
-                home={home}
-                lang={lang}
-                label={t("Velg rutine", "Choose routine")}
-              />
+              {view === "existing" && (
+                <EntityPicker
+                  value={selected}
+                  onChange={setSelected}
+                  choices={routines}
+                  home={home}
+                  lang={lang}
+                  label={t("Velg rutine", "Choose routine")}
+                  placeholder={t("Velg rutine", "Choose routine")}
+                />
+              )}
+              {(view === "scenes" || selectedControl) && (
+                <RoutineScenes
+                  home={home}
+                  lang={lang}
+                  label={label}
+                  {...selection}
+                />
+              )}
               <button
                 className="home-mode-save"
-                disabled={!selectedControl || !usable(selectedControl)}
+                disabled={
+                  !actions.length ||
+                  (view === "existing" &&
+                    (!selectedControl || !usable(selectedControl)))
+                }
                 onClick={async () => {
-                  if (!selectedControl || busy) return;
+                  if (!actions.length || busy) return;
                   setBusy(true);
                   setError("");
                   try {
-                    await bind(selectedControl.id);
+                    await bind(actions);
                     await refresh();
                   } catch {
                     setError(

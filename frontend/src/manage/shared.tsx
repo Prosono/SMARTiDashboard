@@ -17,6 +17,20 @@ export function useWork(lang: string) {
       done?.();
       return true;
     } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status === 409 &&
+        e.code === "zwave_update_required"
+      ) {
+        setMessage(
+          words(
+            lang,
+            "Systemoppdateringen har ikke startet. Kontroller at Z-Wave JS er oppdatert og tilkoblet før du prøver igjen.",
+            "The system update has not started. Check that Z-Wave JS is up to date and connected before trying again.",
+          ),
+        );
+        return false;
+      }
       setMessage(
         e instanceof ApiError && e.status === 409
           ? words(

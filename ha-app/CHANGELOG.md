@@ -1,3 +1,7 @@
+## 1.36.178
+- Velg «Bruk scener» på rutinekortet for å kjøre én eller flere scener i rekkefølge. Du kan også legge til scener i en eksisterende rutine.
+- SMARTi kontrollerer Z-Wave JS ved systemoppdateringer. Ved behov oppdateres den lokale Z-Wave-appen med sikkerhetskopi, og forbindelsen kontrolleres før Core fortsetter.
+
 ## 1.36.177
 - Forhåndskort i Flow viser relevante enheter, blant annet lekkasjesensorer for vannlekkasje og personer eller sporingsenheter for hjemkomst.
 - Kortbiblioteket og lagreknappen er tilgjengelige i fullskjerm på smale telefoner.

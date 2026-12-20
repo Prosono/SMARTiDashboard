@@ -99,7 +99,10 @@ class UpdateApproval:
             time.monotonic() - self.checked < 120 and (key, version) in self.allowed
         )
 
-    async def run(self):
+    async def run(self, check_radio):
         while True:
             await self.refresh()
+            # Keep checking after a Core reconnect or a system restart, even
+            # when the browser that initiated the update has disconnected.
+            await check_radio()
             await asyncio.sleep(60)

@@ -806,11 +806,20 @@ export function UpdateList({
                     "The update may restart the component and temporarily interrupt control.",
                   )}
                 </p>
+                {category === "smarti" && (
+                  <p>
+                    {t(
+                      "Ved behov tar SMARTi en sikkerhetskopi av Z-Wave JS og oppdaterer Z-Wave JS før systemoppdateringen starter. Dette kan ta noen minutter.",
+                      "If Z-Wave JS needs an update, SMARTi will back it up and update it before installing the system update. This may take a few minutes.",
+                    )}
+                  </p>
+                )}
                 {selected.can_backup && (
                   <label className="check-label">
                     <input
                       type="checkbox"
                       checked={backup}
+                      disabled={busy}
                       onChange={(e) => setBackup(e.target.checked)}
                     />
                     {t(
@@ -832,9 +841,11 @@ export function UpdateList({
                     )
                   }
                 >
-                  {t("Bekreft installasjon", "Confirm installation")}
+                  {busy
+                    ? t("Klargjør installasjon …", "Preparing installation …")
+                    : t("Bekreft installasjon", "Confirm installation")}
                 </button>
-                <button onClick={() => select(null)}>
+                <button disabled={busy} onClick={() => select(null)}>
                   {t("Avbryt", "Cancel")}
                 </button>
               </div>

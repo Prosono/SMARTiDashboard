@@ -99,3 +99,72 @@
 .scene-editor[data-routine] .scene-target {
   padding-left: 0;
 }
+
+.home-mode-settings,
+.home-mode-binding,
+.routine-scenes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.home-mode-binding {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.home-mode-binding select,
+.routine-scenes select,
+.scene-editor[data-routine] .scene-search :is(select, input) {
+  background-color: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.home-mode-binding select,
+.routine-scenes select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 1rem;
+}
+.routine-scenes select {
+  background-color: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  font-weight: 600;
+}
+.routine-scenes option {
+  color: var(--text);
+  background-color: var(--surface);
+}
+.routine-scenes option:disabled {
+  color: var(--muted);
+}
+.routine-scenes > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 12px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.routine-scenes > div > svg {
+  color: var(--accent);
+  flex: none;
+}
+.routine-scenes > div > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.routine-scenes button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+}
+.routine-scenes button:hover {
+  background: var(--tint);
+}

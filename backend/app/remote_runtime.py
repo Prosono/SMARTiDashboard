@@ -27,7 +27,7 @@ class RemoteServer(uvicorn.Server):
         yield
 
 
-async def serve_home(settings, adapter, certificates, state):
+async def serve_home(settings, adapter, certificates, state, management=None):
     from .main import create_app
 
     remote = settings.model_copy(
@@ -48,6 +48,7 @@ async def serve_home(settings, adapter, certificates, state):
         remote_surface=True,
         console_settings=settings if settings.ingress else None,
         support_identity=settings.remote_identity_file,
+        management=management,
     )
     served_app = app
     if settings.ingress and settings.mode == "live":
@@ -129,7 +130,7 @@ async def serve_home(settings, adapter, certificates, state):
         await app.state.setup.close()
 
 
-async def run_remote(settings, adapter, state):
+async def run_remote(settings, adapter, state, management=None):
     while True:
         try:
             home, credential = read_identity(settings.remote_identity_file)
@@ -145,7 +146,7 @@ async def run_remote(settings, adapter, state):
                     settings.remote_identity_file, settings.data_dir / "remote-certificates"
                 )
                 await certificates.ensure()
-                await serve_home(settings, adapter, certificates, state)
+                await serve_home(settings, adapter, certificates, state, management)
         except (OSError, ValueError, RuntimeError, TimeoutError, httpx.HTTPError):
             state["ready"] = False
             log.warning("Remote access unavailable; local access remains active")

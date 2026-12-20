@@ -9,6 +9,7 @@ const errorCodes = new Set([
   "controller_busy",
   "controller_disconnected",
   "controller_state_unknown",
+  "zwave_update_required",
   "pairing_provider_unavailable",
   "origin_rejected",
   "ingress_rejected",

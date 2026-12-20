@@ -108,6 +108,70 @@ async function fixture(page: Page, mode = "normal") {
   return { state, writes, open, updates, nav, app };
 }
 
+test("system checks show Z-Wave JS status and a blocked dependency explains why Core did not start", async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  let zwave: string | undefined;
+  await page.route("**/api/manage/apps/self-update/check", (route) =>
+    route.fulfill({
+      json: {
+        slug: "own_smarti",
+        version: "1",
+        version_latest: "1",
+        update_available: false,
+        zwave,
+      },
+    }),
+  );
+  await page.route("**/api/manage/apps/reload", (route) =>
+    route.fulfill({ json: { saved: true } }),
+  );
+  let installs = 0;
+  await page.route("**/api/manage/updates/update.system/install", (route) => {
+    installs++;
+    return route.fulfill({
+      status: 409,
+      json: { detail: "zwave_update_required" },
+    });
+  });
+  await f.updates.click();
+  const check = page.getByRole("button", {
+    name: "Se etter oppdateringer",
+    exact: true,
+  });
+  const status = page.locator("[data-zwave]");
+  await expect(check).toBeEnabled();
+  await expect(status).toHaveCount(0);
+  for (const [code, text] of [
+    ["compatible", "fungerer med installert Core"],
+    ["busy", "kontrolleren er opptatt"],
+    ["core_required", "Oppdater Core"],
+    ["external", "eksterne Z-Wave JS-serveren"],
+    ["unknown", "kunne ikke sjekke"],
+    ["updating", "oppdaterer Z-Wave JS"],
+    ["blocked", "Kontroller appen i Home Assistant"],
+    ["required", "Z-Wave JS før Core"],
+  ]) {
+    zwave = code;
+    await check.click();
+    await expect(status).toContainText(text);
+  }
+  await page.getByRole("button", { name: "Installer", exact: true }).click();
+  await expect(page.locator(".inline-confirm")).toContainText(
+    "sikkerhetskopi av Z-Wave JS",
+  );
+  expect(installs).toBe(0);
+  await page
+    .getByRole("button", { name: "Bekreft installasjon", exact: true })
+    .click();
+  await expect(
+    page.getByText(/Systemoppdateringen har ikke startet.*Z-Wave JS/),
+  ).toBeVisible();
+  expect(installs).toBe(1);
+  expect(f.writes).toEqual([]);
+});
+
 test("update badge counts only visible categories; update all confirms exact extensions and respects backup support", async ({
   page,
 }, info) => {

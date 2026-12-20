@@ -424,3 +424,83 @@ test("scene registration uses its returned ID and registry control, never a matc
   expect(seen.binds).toHaveLength(1);
   expect(seen.runs + seen.commands + seen.layouts).toBe(0);
 });
+
+async function addRegularScene(
+  page: Page,
+  headers: Record<string, string>,
+  name: string,
+) {
+  const result = await page.request.post("/api/scenes", {
+    headers,
+    data: { name, entities: { "light.living_pendant": { state: "off" } } },
+  });
+  expect(result.ok()).toBe(true);
+  return "scene." + (await result.json()).id;
+}
+
+test("ordinary scenes can be linked, edited and confirmed in order without copying scenes", async ({
+  page,
+}) => {
+  const { headers } = await setup(page);
+  const first = await addRegularScene(page, headers, "Dempe stue");
+  const second = await addRegularScene(page, headers, "Slukke gang");
+  await page.reload();
+  const seen = writes(page);
+  await (await modeButton(page, "Natt")).click();
+  const choice = page.getByRole("dialog", { name: "Rutine for Natt" });
+  await choice.getByRole("button", { name: /Bruk scener/ }).click();
+  const picker = choice.getByLabel("Legg til scene i Natt");
+  await picker.selectOption(first);
+  await picker.selectOption(second);
+  await expect(picker.locator(`option[value="${first}"]`)).toHaveCount(0);
+  await choice.getByRole("button", { name: "Bruk i Natt-modus" }).click();
+  await expect(choice).not.toBeVisible();
+  expect(seen.scenes + seen.commands + seen.runs).toBe(0);
+  await page.reload();
+  const run = await modeButton(page, "Natt");
+  const request = page.waitForResponse((r) =>
+    r.url().endsWith("/api/home/modes/night/run"),
+  );
+  let confirmation = "";
+  page.once("dialog", async (d) => {
+    confirmation = d.message();
+    await d.accept();
+  });
+  await run.click();
+  expect((await request).ok()).toBe(true);
+  expect(confirmation).toContain("«Dempe stue» → «Slukke gang»");
+  await page.getByRole("button", { name: "Velg rutiner", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Rutiner", exact: true });
+  await editor.getByRole("button", { name: /Fjern Slukke gang/ }).click();
+  const extras = async () =>
+    (await (await page.request.get("/api/home/preferences")).json()).mode_scenes
+      .night;
+  await expect.poll(extras).toBeUndefined();
+  await editor.getByLabel("Legg til scene i Natt").selectOption(second);
+  await expect.poll(extras).toEqual([second]);
+  expect(seen.runs).toBe(1);
+  expect(seen.scenes + seen.commands).toBe(0);
+});
+
+test("device actions and an existing scene can be combined in the routine guide", async ({
+  page,
+}) => {
+  const { headers } = await setup(page, "away");
+  const id = await addRegularScene(page, headers, "Hyttelys");
+  await page.reload();
+  const seen = writes(page);
+  const guide = await createGuide(page, "Borte");
+  await guide.getByLabel("Legg til scene i Borte").selectOption(id);
+  await expect(guide.getByRole("button", { name: "Neste" })).toBeEnabled();
+  await guide.getByRole("checkbox", { name: /Gulvvarme/ }).check();
+  await guide.getByRole("button", { name: "Neste" }).click();
+  await expect(guide).toContainText("Hyttelys");
+  await expect(guide).toContainText("Gulvvarme");
+  await guide.getByRole("button", { name: "Lagre rutine" }).click();
+  await expect(guide).not.toBeVisible();
+  const prefs = await (await page.request.get("/api/home/preferences")).json();
+  expect(prefs.modes.away).not.toBe(id);
+  expect(prefs.mode_scenes.away).toEqual([id]);
+  expect(seen.scenes).toBe(1);
+  expect(seen.runs + seen.commands).toBe(0);
+});
