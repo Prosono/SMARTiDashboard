@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Control } from "../types";
-import { sensorArtworkKind } from "./sensorDeviceArtwork";
+import { sensorArtworkKind, sensorPortrait } from "./sensorDeviceArtwork";
 import { isAirConditioner } from "./equipmentModel";
 
 const control = (
@@ -51,7 +51,9 @@ it("gives real and computed entities suitable categories without changing their 
     ["Temperatur", { device_class: "temperature" }, "temperature-sensor"],
     ["Utetemperatur", { unit_of_measurement: "°C" }, "temperature-sensor"],
     ["Room reading", { unit_of_measurement: "°F" }, "temperature-sensor"],
-    ["Luftfuktighet", { device_class: "humidity" }, "environment"],
+    ["Luftfuktighet", { device_class: "humidity" }, "humidity-sensor"],
+    ["Humidity", { unit_of_measurement: "%" }, "humidity-sensor"],
+    ["Trykk", { unit_of_measurement: "hPa" }, "environment"],
     ["Batteri", { device_class: "battery" }, "battery"],
     ["Tidspunkt", { device_class: "timestamp" }, "calendar"],
     ["Ukjent sensortype", {}, "data"],
@@ -64,6 +66,13 @@ it("gives real and computed entities suitable categories without changing their 
   expect(
     sensorArtworkKind({ ...control("Lampe"), domain: "light" }),
   ).toBeNull();
+});
+it("only shows an occupied or empty home when the reported count is usable", () => {
+  const c = control("People inside");
+  expect(sensorPortrait(c, true)).toBe("presence-idle");
+  expect(sensorPortrait({ ...c, state: "2" }, true)).toBe("presence");
+  expect(sensorPortrait(c, false)).toBe("data");
+  expect(sensorPortrait({ ...c, state: "unavailable" }, true)).toBe("data");
 });
 it("uses declared measurements before incidental names", () => {
   expect(
@@ -82,4 +91,17 @@ it("uses declared measurements before incidental names", () => {
       control("Kjøleskap effekt", { unit_of_measurement: "W" }),
     ),
   ).toBe("meter");
+});
+
+it("applies a presentation override while retaining the measurement and unit", () => {
+  const c = control("Innetemperatur", {
+    device_class: "temperature",
+    unit_of_measurement: "°C",
+    smarti_display_as: "humidity-sensor",
+  });
+  expect(sensorPortrait(c, true)).toBe("humidity-sensor");
+  expect(c.attributes.unit_of_measurement).toBe("°C");
+  expect(c.state).toBe("0");
+  c.attributes.smarti_display_as = "auto";
+  expect(sensorPortrait(c, true)).toBe("temperature-sensor");
 });

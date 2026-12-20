@@ -2,10 +2,12 @@ import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Check,
   ChevronRight,
   Eye,
   EyeOff,
   House,
+  Images,
   Pencil,
 } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -15,6 +17,7 @@ import {
   deviceWorkspaceStatus,
 } from "./deviceWorkspaceModel";
 import { DeviceArtwork } from "./home/DeviceArtwork";
+import { displayAsChoices } from "./home/displayAs";
 import { SettingsDialog } from "./home/SettingsDialog";
 import type { Control, Home } from "./types";
 import "./deviceWorkspaceDetail.css";
@@ -30,8 +33,46 @@ type Props = {
   close: () => void;
 };
 
-type Editor = "room" | "name" | "visibility";
+type Editor = "room" | "name" | "visibility" | "display";
 const maxName = 80;
+
+function DisplayPreview({ control, id }: { control: Control; id: string }) {
+  // Show both examples in the picker, even if the real sensor is offline
+  // or reporting an alarm that takes precedence over its saved appearance.
+  if (control.domain === "binary_sensor" && id !== "auto") {
+    const images =
+      id === "window"
+        ? ["window-open", "window-closed"]
+        : ["movement", "presence", "tamper"].includes(id)
+          ? [id, id + "-idle"]
+          : [id];
+    return (
+      <span className="device-display-samples" aria-hidden="true">
+        {images.map((kind) => (
+          <img
+            key={kind}
+            alt=""
+            src={`./home/equipment/${kind}.webp`}
+            onError={(event) => (event.currentTarget.hidden = true)}
+          />
+        ))}
+      </span>
+    );
+  }
+  return (
+    <DeviceArtwork
+      c={{
+        ...control,
+        attributes: {
+          ...control.attributes,
+          smarti_display_as: id,
+          ...(control.domain === "media_player" && { smarti_media_image: id }),
+        },
+      }}
+      size={60}
+    />
+  );
+}
 
 export function DeviceWorkspaceDetail({ control, ...props }: Props) {
   if (control) {
@@ -66,6 +107,7 @@ function SelectedDevice({
   const [editor, setEditor] = useState<Editor | null>(null);
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
+  const [displayAs, setDisplayAs] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -82,6 +124,11 @@ function SelectedDevice({
   const hasCustomName =
     typeof original === "string" && original !== control.name;
   const hidden = control.attributes.smarti_hidden === true;
+  const choices = admin ? displayAsChoices(control) : [];
+  const currentDisplay =
+    choices.find(({ id }) => id === control.attributes.smarti_display_as) ??
+    choices[0];
+  const displayTitle = t("Vis som", "Show as");
   const entity = encodeURIComponent(control.entity_id);
   const visibilityLabel = hidden
     ? t("Vis i oversikten", "Show in overview")
@@ -99,6 +146,7 @@ function SelectedDevice({
     setEditor(editor === next ? null : next);
     if (next === "name") setName(control.name);
     if (next === "room") setArea(areaId);
+    if (next === "display") setDisplayAs(currentDisplay.id);
   }
 
   function closeSheet() {
@@ -123,6 +171,11 @@ function SelectedDevice({
       } else if (next === "name") {
         await api(`controls/${entity}/appearance`, "PATCH", { name: value });
         setMessage(t("Navnet er oppdatert.", "Name updated."));
+      } else if (next === "display") {
+        await api(`controls/${entity}/appearance`, "PATCH", {
+          display_as: value,
+        });
+        setMessage(t("Visningen er oppdatert.", "Display updated."));
       } else {
         await api(`controls/${entity}/visibility`, "PUT", { hidden: !hidden });
         await query.invalidateQueries({ queryKey: ["control-visibility"] });
@@ -182,6 +235,27 @@ function SelectedDevice({
       </button>
       {admin && (
         <div className="device-workspace-detail-actions">
+          {currentDisplay && (
+            <div className="device-workspace-detail-action">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={displayTitle}
+                aria-describedby={formId + "-display"}
+                disabled={disabled}
+                onClick={() => selectEditor("display")}
+              >
+                <Images size={19} aria-hidden="true" />
+                <span className="device-display-summary">
+                  {displayTitle}
+                  <small id={formId + "-display"}>
+                    {t(currentDisplay.nb, currentDisplay.en)}
+                  </small>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {actions.map(({ id, label, Icon }) => (
             <div className="device-workspace-detail-action" key={id}>
               <button
@@ -292,7 +366,68 @@ function SelectedDevice({
           {message}
         </p>
       )}
-      {error && (
+      {editor === "display" && currentDisplay && (
+        <SettingsDialog
+          title={displayTitle}
+          lang={lang}
+          busy={busy}
+          compact
+          phoneSafeArea
+          onClose={() => selectEditor("display")}
+          footer={
+            <div className="device-display-footer">
+              {error && <p role="alert">{error}</p>}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => selectEditor("display")}
+              >
+                {t("Avbryt", "Cancel")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={disabled || displayAs === currentDisplay.id}
+                onClick={() => void apply("display", displayAs)}
+              >
+                {busy ? t("Lagrer …", "Saving …") : t("Lagre", "Save")}
+              </button>
+            </div>
+          }
+        >
+          <fieldset className="device-display-picker" disabled={disabled}>
+            <legend>{control.name}</legend>
+            <p>
+              {control.domain === "binary_sensor"
+                ? t(
+                    "Der bildet skifter, ser du begge tilstandene. Valget gjelder for alle i hjemmet.",
+                    "Where the image changes, both states are shown. Your choice applies to everyone in the home.",
+                  )
+                : t(
+                    "Valget gjelder for alle i hjemmet. Målinger og automasjoner forblir uendret.",
+                    "This applies to everyone in the home. Readings and automations stay the same.",
+                  )}
+            </p>
+            <div className="device-display-choices">
+              {choices.map(({ id, nb, en }) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name={formId}
+                    value={id}
+                    checked={displayAs === id}
+                    onChange={() => setDisplayAs(id)}
+                  />
+                  <DisplayPreview control={control} id={id} />
+                  <span>{t(nb, en)}</span>
+                  {displayAs === id && <Check size={18} aria-hidden="true" />}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </SettingsDialog>
+      )}
+      {error && editor !== "display" && (
         <p className="device-workspace-detail-feedback" role="alert">
           {error}
         </p>

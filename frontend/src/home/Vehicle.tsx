@@ -10,6 +10,7 @@ import {
   Settings2,
 } from "lucide-react";
 import { api } from "../api";
+import { controlState } from "../controlState";
 import type { Home, Control } from "../types";
 import { reading } from "./homeModel";
 import { smartiName } from "../branding";
@@ -157,9 +158,7 @@ export function Vehicle({
     !usable(c)
       ? t("Ukjent", "Unknown")
       : c?.domain === "binary_sensor"
-        ? c.state === "on"
-          ? t("På", "On")
-          : t("Av", "Off")
+        ? controlState(c, c.state, lang)
         : c!.state;
   return (
     <section

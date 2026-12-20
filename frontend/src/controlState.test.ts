@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { controlState } from "./controlState";
+import { controlState, currentControlState } from "./controlState";
 const sensor = (device_class: string) => ({
   domain: "binary_sensor",
   attributes: { device_class },
@@ -34,6 +34,62 @@ describe("semantic device status", () => {
     expect(controlState(sensor("smoke"), "unexpected", "nb")).toBe(
       "unexpected",
     );
+  });
+  it.each([
+    ["motion", "Bevegelse", "Ingen bevegelse", "Motion detected", "No motion"],
+    [
+      "occupancy",
+      "Tilstedeværelse",
+      "Ingen tilstedeværelse",
+      "Presence detected",
+      "No presence",
+    ],
+    [
+      "presence",
+      "Tilstedeværelse",
+      "Ingen tilstedeværelse",
+      "Presence detected",
+      "No presence",
+    ],
+    [
+      "tamper",
+      "Manipulering",
+      "Ingen manipulering",
+      "Tampering detected",
+      "No tampering",
+    ],
+  ])(
+    "distinguishes active, idle and missing %s readings",
+    (kind, active, idle, activeEn, idleEn) => {
+      const c = sensor(kind);
+      expect(controlState(c, "on", "nb")).toBe(active);
+      expect(controlState(c, "off", "nb")).toBe(idle);
+      expect(controlState(c, "on", "en")).toBe(activeEn);
+      expect(controlState(c, "off", "en")).toBe(idleEn);
+      expect(
+        currentControlState(
+          { ...c, state: "off", availability: "unknown" },
+          "nb",
+        ),
+      ).toBe("Ukjent");
+      expect(
+        currentControlState(
+          { ...c, state: "on", availability: "unavailable" },
+          "en",
+        ),
+      ).toBe("Unavailable");
+    },
+  );
+  it("uses the selected presentation without concealing an active alarm in history", () => {
+    const c = {
+      domain: "binary_sensor",
+      state: "off",
+      attributes: { device_class: "tamper", smarti_display_as: "presence" },
+    };
+    expect(controlState(c, "off", "nb")).toBe("Ingen tilstedeværelse");
+    expect(controlState(c, "on", "nb")).toBe("Manipulering");
+    expect(controlState(c, "unknown", "en")).toBe("Unknown");
+    expect(c.attributes.device_class).toBe("tamper");
   });
   it("preserves switch semantics and numeric measurements", () => {
     expect(

@@ -67,7 +67,7 @@ test("phone dialogs do not focus the whole panel and shared artwork follows devi
   await page.getByRole("tab", { name: "Sikkerhet", exact: true }).click();
   const panel = page.getByRole("tabpanel");
   await expect(panel).not.toHaveAttribute("tabindex", "0");
-  for (const file of ["window-open", "movement", "presence"]) {
+  for (const file of ["window-open", "movement-idle", "presence-idle"]) {
     const image = panel.locator(`img[src*="/equipment/${file}.webp"]`).first();
     await expect(image).toBeVisible();
     expect(
@@ -78,8 +78,8 @@ test("phone dialogs do not focus the whole panel and shared artwork follows devi
     await panel.getByRole("button", { name: /Vindu Stue.*detaljer/i }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page
-      .getByRole("button", { name: "Lukk innstillinger", exact: true })
-      .last()
+      .getByRole("dialog")
+      .getByRole("button", { name: "Lukk enhetsdetaljer", exact: true })
       .click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await panel.evaluate((el) => el === document.activeElement)).toBe(
@@ -116,7 +116,7 @@ test("phone dialogs do not focus the whole panel and shared artwork follows devi
     animations: "disabled",
   });
   await page.setViewportSize({ width: 1024, height: 1000 });
-  for (const file of ["window-closed", "movement", "presence"])
+  for (const file of ["window-closed", "movement-idle", "presence-idle"])
     await expect(
       panel.locator(`.equipment-art img[src*="/${file}.webp"]`).first(),
     ).toBeVisible();

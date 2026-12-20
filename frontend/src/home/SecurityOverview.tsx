@@ -22,6 +22,7 @@ import {
 import type { Control, Home } from "../types";
 import { api } from "../api";
 import { controlState } from "../controlState";
+import { displayKind } from "./displayAs";
 import { overview, usable } from "./homeModel";
 import { homeAsset } from "./HomeOverview";
 import { CameraCard } from "./HomeMedia";
@@ -68,9 +69,14 @@ export function SecurityOverview({
     (c) =>
       !c.diagnostic &&
       c.domain === "binary_sensor" &&
-      ["carbon_monoxide", "tamper", "glass_break", "occupancy"].includes(
-        String(c.attributes.device_class),
-      ),
+      ([
+        "carbon_monoxide",
+        "tamper",
+        "glass_break",
+        "occupancy",
+        "presence",
+      ].includes(String(c.attributes.device_class)) ||
+        displayKind(c)),
   );
   const devices = [
     ...model.security,

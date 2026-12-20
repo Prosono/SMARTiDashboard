@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Control, Home } from "../types";
 import { batteryReadings, deviceName, isLowBattery } from "./deviceMetadata";
+import { displayAsChoices, displayKind } from "./displayAs";
+import { equipmentPortraitKinds } from "./equipmentAssets";
 import {
   deviceBattery,
   deviceReading,
@@ -31,6 +33,83 @@ const control = (changes: Partial<Control> = {}): Control => ({
   ...changes,
 });
 const home = (controls: Control[]) => ({ controls }) as Home;
+
+describe("Show as", () => {
+  it("offers labelled, renderable choices for each supported input type", () => {
+    for (const domain of [
+      "binary_sensor",
+      "light",
+      "sensor",
+      "switch",
+      "input_boolean",
+      "climate",
+      "cover",
+      "media_player",
+    ]) {
+      const choices = displayAsChoices(control({ domain }));
+      expect(choices[0].id).toBe("auto");
+      expect(choices.length).toBeGreaterThan(1);
+      for (const { id, nb, en } of choices.slice(1)) {
+        expect(nb).toBeTruthy();
+        expect(en).toBeTruthy();
+        if (domain === "media_player") continue;
+        const selected = control({
+          domain,
+          attributes: { smarti_display_as: id },
+        });
+        expect(displayKind(selected)).toBe(id);
+        if (domain === "sensor") {
+          expect(equipmentPortraitKinds.has(id)).toBe(true);
+        } else {
+          expect(equipmentArt(selected)).toBe(id);
+          const portrait = equipmentPortrait(
+            selected,
+            equipmentArt(selected),
+            true,
+          );
+          expect(portrait && equipmentPortraitKinds.has(portrait)).toBe(true);
+        }
+      }
+    }
+    expect(displayAsChoices(control({ domain: "automation" }))).toEqual([]);
+    expect(
+      displayKind(control({ attributes: { smarti_display_as: "tamper" } })),
+    ).toBeUndefined();
+  });
+  it.each(["movement", "presence", "tamper"])(
+    "uses the %s pair only when the reading is known",
+    (choice) => {
+      const c = control({
+        domain: "binary_sensor",
+        attributes: { device_class: "door", smarti_display_as: choice },
+      });
+      const kind = equipmentArt(c);
+      expect(equipmentPortrait(c, kind, true)).toBe(choice);
+      expect(equipmentPortrait({ ...c, state: "off" }, kind, true)).toBe(
+        choice + "-idle",
+      );
+      const neutral = choice === "movement" ? "motion" : null;
+      expect(equipmentPortrait({ ...c, state: "off" }, kind, false)).toBe(
+        neutral,
+      );
+      expect(equipmentPortrait({ ...c, state: "unknown" }, kind, true)).toBe(
+        neutral,
+      );
+      expect(
+        equipmentPortrait({ ...c, availability: "unavailable" }, kind, true),
+      ).toBe(neutral);
+    },
+  );
+  it("keeps a real active alarm visible and returns to the chosen artwork when cleared", () => {
+    const c = control({
+      domain: "binary_sensor",
+      attributes: { device_class: "smoke", smarti_display_as: "presence" },
+    });
+    expect(equipmentArt(c)).toBe("smoke");
+    expect(securityAttention(c)).toBe(true);
+    expect(equipmentArt({ ...c, state: "off" })).toBe("presence");
+  });
+});
 
 describe("equipment card data", () => {
   it("keeps lighting types distinct and honors the resident's explicit choice", () => {

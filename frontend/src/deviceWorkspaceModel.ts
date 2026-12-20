@@ -1,6 +1,7 @@
 import { integrationName } from "./branding";
 import { controlState } from "./controlState";
 import { deviceName } from "./home/deviceMetadata";
+import { binaryDisplayClass } from "./home/displayAs";
 import { sensorDisplayValue } from "./sensorValueModel";
 import type { Control, Home } from "./types";
 
@@ -132,9 +133,9 @@ export function deviceWorkspaceStatus(
 ): { label: string; tone: Tone } {
   const en = lang === "en";
   if (offline) return { label: en ? "Offline" : "Frakoblet", tone: "negative" };
-  if (control.availability !== "available" || control.state === "unavailable")
+  if (control.availability === "unavailable" || control.state === "unavailable")
     return { label: en ? "Unavailable" : "Utilgjengelig", tone: "negative" };
-  if (control.state === "unknown")
+  if (control.availability === "unknown" || control.state === "unknown")
     return { label: en ? "Unknown" : "Ukjent", tone: "neutral" };
   if (control.domain === "sensor") {
     const value = sensorDisplayValue(control, lang);
@@ -150,7 +151,8 @@ export function deviceWorkspaceStatus(
     return { label, tone: "warning" };
   if (
     control.domain === "binary_sensor" &&
-    unsafeSensor.has(String(control.attributes.device_class))
+    (unsafeSensor.has(String(control.attributes.device_class)) ||
+      unsafeSensor.has(binaryDisplayClass(control)))
   )
     return { label, tone: control.state === "on" ? "warning" : "positive" };
   const active = [

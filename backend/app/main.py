@@ -7,7 +7,7 @@ import math
 import secrets
 import time
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -74,32 +74,72 @@ class ControlVisibility(BaseModel):
     hidden: bool
 
 
+# These choices affect SMARTi's presentation only. HA's domain, device class,
+# readings and supported commands always come from the original control.
+MediaImage = Literal[
+    "auto",
+    "tv",
+    "streamer",
+    "speaker",
+    "mini",
+    "phone",
+    "soundbar",
+    "projector",
+    "speaker-white",
+    "box",
+    "headphones",
+    "tablet",
+    "sonos",
+    "home-cinema",
+]
+SWITCH_DISPLAYS = {
+    "bulb",
+    "switch",
+    "plug",
+    "charger",
+    "panel-heater",
+    "water-heater",
+    "air-conditioner",
+    "fan",
+    "washing-machine",
+    "tumble-dryer",
+    "dishwasher",
+    "refrigerator",
+}
+CONTROL_DISPLAYS = {
+    "media_player": set(get_args(MediaImage)),
+    "binary_sensor": {"movement", "presence", "tamper", "motion", "contact", "window", "smoke", "leak"},
+    "sensor": {
+        "temperature-sensor",
+        "humidity-sensor",
+        "environment",
+        "meter",
+        "battery",
+        "data",
+        "money",
+        "backup",
+        "air-conditioner",
+        "presence",
+    },
+    "light": {"bulb", "pendant", "ceiling", "floor", "desk", "strip", "spot", "outdoor", "track"},
+    "switch": SWITCH_DISPLAYS,
+    "input_boolean": SWITCH_DISPLAYS,
+    "cover": {"blind", "roller", "curtain", "awning", "garage"},
+    "climate": {"thermostat", "air-conditioner", "panel-heater"},
+}
+
+
 class ControlName(BaseModel):
     model_config = {"extra": "forbid"}
-    name: str = Field(max_length=80)
+    name: str = Field(default="", max_length=80)
+
+
+class ControlAppearancePatch(ControlName):
+    display_as: str = Field(default="auto", min_length=1, max_length=32)
 
 
 class ControlAppearance(ControlName):
-    name: str = Field(default="", max_length=80)
-    image: (
-        Literal[
-            "auto",
-            "tv",
-            "streamer",
-            "speaker",
-            "mini",
-            "phone",
-            "soundbar",
-            "projector",
-            "speaker-white",
-            "box",
-            "headphones",
-            "tablet",
-            "sonos",
-            "home-cinema",
-        ]
-        | None
-    ) = None
+    image: MediaImage | None = None
     icon: Literal[
         "auto",
         "bulb",
@@ -673,6 +713,9 @@ def create_app(
                         "smarti_hidden": c.id in hidden,
                         "smarti_original_name": c.name,
                         "smarti_icon": appearances.get("control_appearance:" + c.id, {}).get("icon", "auto"),
+                        "smarti_display_as": appearances.get("control_appearance:" + c.id, {}).get(
+                            "image" if c.domain == "media_player" else "display_as", "auto"
+                        ),
                         "smarti_media_image": appearances.get("control_appearance:" + c.id, {}).get(
                             "image", "auto"
                         ),
@@ -773,15 +816,35 @@ def create_app(
         store.set("hidden_control:" + control.id, "true" if body.hidden else "false")
         return {"saved": True}
 
+    def save_control_appearance(control_id, changes):
+        # A simultaneous edit on another surface must not discard a display choice.
+        key = "control_appearance:" + control_id
+        if "name" in changes:
+            changes["name"] = changes["name"].strip()
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            previous = json.loads(row[0]) if row else {}
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(previous | changes)))
+        ha.changed()
+        return {"saved": True}
+
     @app.patch("/api/controls/{entity_id}/appearance")
-    async def control_name(entity_id: str, body: ControlName, current=Depends(admin)):
+    async def patch_control_appearance(entity_id: str, body: ControlAppearancePatch, current=Depends(admin)):
         control = next((c for c in ha.controls() if c.entity_id == entity_id), None)
         if not control:
             raise HTTPException(404, "entity_not_found")
-        key = "control_appearance:" + control.id
-        appearance = json.loads(store.get(key, "{}"))
-        store.set(key, json.dumps({**appearance, "name": body.name.strip()}))
-        return {"saved": True}
+        changes = body.model_dump(exclude_unset=True)
+        if not changes:
+            raise HTTPException(422, "empty_appearance")
+        if "display_as" in changes:
+            choices = CONTROL_DISPLAYS.get(control.domain)
+            if not choices or (body.display_as != "auto" and body.display_as not in choices):
+                raise HTTPException(422, "invalid_display_for_domain")
+            # Both the media editor and Show as use the same saved picture.
+            if control.domain == "media_player":
+                changes["image"] = changes.pop("display_as")
+        return save_control_appearance(control.id, changes)
 
     @app.put("/api/controls/{entity_id}/appearance")
     async def control_appearance(entity_id: str, body: ControlAppearance, current=Depends(admin)):
@@ -811,19 +874,7 @@ def create_app(
             raise HTTPException(422, "invalid_icon_for_domain")
         if control.domain != "media_player" and body.image not in (None, "auto"):
             raise HTTPException(422, "invalid_image_for_domain")
-        key = "control_appearance:" + control.id
-        previous = json.loads(store.get(key, "{}"))
-        store.set(
-            key,
-            json.dumps(
-                {
-                    "name": body.name.strip(),
-                    "icon": body.icon,
-                    "image": body.image if body.image is not None else previous.get("image", "auto"),
-                }
-            ),
-        )
-        return {"saved": True}
+        return save_control_appearance(control.id, body.model_dump(exclude_none=True))
 
     @app.put("/api/favorites/{entity_id}")
     async def favorite(entity_id: str, current=Depends(user)):

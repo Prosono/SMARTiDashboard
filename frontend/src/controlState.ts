@@ -1,14 +1,21 @@
+import { binaryDisplayClass } from "./home/displayAs";
 import type { Control } from "./types";
 
 type Labels = [string, string, string, string]; // on/off Norwegian, on/off English
+const presence: Labels = [
+  "Tilstedeværelse",
+  "Ingen tilstedeværelse",
+  "Presence detected",
+  "No presence",
+];
 const binaryLabels: Record<string, Labels> = {
   door: ["Åpen", "Lukket", "Open", "Closed"],
   window: ["Åpen", "Lukket", "Open", "Closed"],
   opening: ["Åpen", "Lukket", "Open", "Closed"],
   garage_door: ["Åpen", "Lukket", "Open", "Closed"],
   motion: ["Bevegelse", "Ingen bevegelse", "Motion detected", "No motion"],
-  occupancy: ["Tilstedeværelse", "Ingen tilstedeværelse", "Occupied", "Clear"],
-  presence: ["Hjemme", "Borte", "Home", "Away"],
+  occupancy: presence,
+  presence,
   moisture: ["Vått", "Tørt", "Wet", "Dry"],
   smoke: ["Røyk oppdaget", "Ingen røyk", "Smoke detected", "Clear"],
   gas: ["Gass oppdaget", "Ingen gass", "Gas detected", "Clear"],
@@ -29,10 +36,10 @@ const binaryLabels: Record<string, Labels> = {
   connectivity: ["Tilkoblet", "Frakoblet", "Connected", "Disconnected"],
   lock: ["Ulåst", "Låst", "Unlocked", "Locked"],
   tamper: [
-    "Manipulering oppdaget",
+    "Manipulering",
     "Ingen manipulering",
     "Tampering detected",
-    "Clear",
+    "No tampering",
   ],
   problem: ["Problem", "OK", "Problem", "OK"],
   safety: ["Utrygt", "Trygt", "Unsafe", "Safe"],
@@ -92,7 +99,7 @@ export function controlState(
   if (state === "on" || state === "off") {
     const labels =
       control?.domain === "binary_sensor"
-        ? binaryLabels[String(control.attributes.device_class)]
+        ? binaryLabels[binaryDisplayClass(control, state)]
         : undefined;
     if (labels) return labels[(en ? 2 : 0) + (state === "off" ? 1 : 0)];
     return state === "on" ? (en ? "On" : "På") : en ? "Off" : "Av";
@@ -119,4 +126,16 @@ export function controlState(
     if (labels[String(state)]) return labels[String(state)][en ? 1 : 0];
   }
   return String(state);
+}
+
+/** For a live reading, don't describe a retained on/off value after the device goes offline. */
+export function currentControlState(
+  c: Pick<Control, "domain" | "attributes" | "state" | "availability">,
+  lang: string,
+) {
+  return controlState(
+    c,
+    c.availability === "available" ? c.state : c.availability,
+    lang,
+  );
 }

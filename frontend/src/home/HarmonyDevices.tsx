@@ -365,13 +365,6 @@ function HarmonyDevice({
       : null;
   const primary = !available ? (
     state
-  ) : c.domain === "binary_sensor" &&
-    c.attributes.device_class === "occupancy" ? (
-    c.state === "on" ? (
-      t("Registrert", "Occupied")
-    ) : (
-      state
-    )
   ) : c.domain === "light" &&
     c.state === "on" &&
     white &&

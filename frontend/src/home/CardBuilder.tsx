@@ -46,6 +46,7 @@ import {
 } from "./CardPresentation";
 import { ConfiguredHomeCard } from "./ConfiguredHomeCard";
 import { EquipmentArtwork } from "./EquipmentArtwork";
+import { DeviceArtwork } from "./DeviceArtwork";
 import { InSettingsDialog, SettingsDialog } from "./SettingsDialog";
 import { controlState } from "../controlState";
 import { numeric, reading, usable } from "./homeModel";
@@ -136,7 +137,7 @@ function CardSourceGlyph({ c }: { c: Control }) {
             : Activity;
   return (
     <>
-      <Icon size={43} strokeWidth={1.3} />
+      <DeviceArtwork c={c} fallback={Icon} size={43} />
       <span className="card-source-unit">{controlUnit(c)}</span>
     </>
   );

@@ -1,5 +1,7 @@
 import type { Control } from "../types";
 import { hasAirConditionerHint, householdApplianceArt } from "./equipmentModel";
+import { displayKind } from "./displayAs";
+import { numeric } from "./homeModel";
 
 export function monetarySensor(c: Control) {
   return (
@@ -13,6 +15,8 @@ export function monetarySensor(c: Control) {
 /** Illustrative categories for measured and computed entities; never a claimed product model. */
 export function sensorArtworkKind(c: Control): string | null {
   if (c.domain !== "sensor") return null;
+  const selected = displayKind(c);
+  if (selected) return selected;
   const dc = String(c.attributes.device_class || "");
   const unit = String(c.attributes.unit_of_measurement || "").trim();
   const hints = [
@@ -32,6 +36,11 @@ export function sensorArtworkKind(c: Control): string | null {
     return "meter";
   if (/\bbackup\b|sikkerhetskop|database backup|backup restore/.test(hints))
     return "backup";
+  if (
+    dc === "humidity" ||
+    (!dc && unit === "%" && /humidity|luftfukt|fuktighet/.test(hints))
+  )
+    return "humidity-sensor";
   if (hasAirConditionerHint(c)) return "air-conditioner";
   if (
     /people|person count|personer|occupancy|people inside|account group/.test(
@@ -43,20 +52,26 @@ export function sensorArtworkKind(c: Control): string | null {
   if (dc === "temperature" || ["°C", "°F"].includes(unit))
     return "temperature-sensor";
   if (
-    [
-      "humidity",
-      "pressure",
-      "carbon_dioxide",
-      "volatile_organic_compounds",
-    ].includes(dc) ||
+    ["pressure", "carbon_dioxide", "volatile_organic_compounds"].includes(dc) ||
     ["hPa", "ppm"].includes(unit)
   )
     return "environment";
   return householdApplianceArt(c) ?? "data";
 }
 
-export function sensorDeviceArtwork(c: Control): string | null {
+export function sensorPortrait(c: Control, available: boolean): string | null {
   const kind = sensorArtworkKind(c);
+  if (kind !== "presence") return kind;
+  const count = available ? numeric(c) : null;
+  if (count === null || count < 0) return "data";
+  return count > 0 ? "presence" : "presence-idle";
+}
+
+export function sensorDeviceArtwork(
+  c: Control,
+  available = true,
+): string | null {
+  const kind = sensorPortrait(c, available);
   return kind
     ? new URL(`home/equipment/${kind}.webp`, document.baseURI).href
     : null;

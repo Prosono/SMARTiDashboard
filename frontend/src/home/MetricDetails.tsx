@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { currentControlState } from "../controlState";
 import { SettingsDialog } from "./SettingsDialog";
 import { reading } from "./homeModel";
 import type { Control, Home } from "../types";
@@ -10,6 +11,7 @@ export const MetricDeviceRenderer = createContext<
 
 function status(c: Control, lang: string) {
   const en = lang === "en";
+  if (c.domain === "binary_sensor") return currentControlState(c, lang);
   if (c.availability !== "available")
     return en ? "Unavailable" : "Utilgjengelig";
   if (

@@ -1,3 +1,4 @@
+import { mediaPictures } from "./home/mediaDeviceArtwork";
 import { mediaIcons } from "./MediaIcons";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -34,21 +35,6 @@ const icons = [
     en: "Wall / outdoor",
     Icon: LightOutdoor,
   },
-];
-const mediaPictures = [
-  { id: "tv", nb: "TV", en: "TV" },
-  { id: "streamer", nb: "Strømmeenhet", en: "Streaming stick" },
-  { id: "box", nb: "Medieboks", en: "Streaming box" },
-  { id: "speaker", nb: "Høyttaler", en: "Speaker" },
-  { id: "speaker-white", nb: "Hvit høyttaler", en: "White speaker" },
-  { id: "mini", nb: "Liten høyttaler", en: "Small speaker" },
-  { id: "soundbar", nb: "Lydplanke", en: "Soundbar" },
-  { id: "phone", nb: "Telefon", en: "Phone" },
-  { id: "projector", nb: "Projektor", en: "Projector" },
-  { id: "headphones", nb: "Hodetelefoner", en: "Headphones" },
-  { id: "tablet", nb: "Nettbrett", en: "Tablet" },
-  { id: "sonos", nb: "Sonos-høyttaler", en: "Sonos speaker" },
-  { id: "home-cinema", nb: "Hjemmekino", en: "Home cinema" },
 ];
 export function lightIcon(c: Control) {
   return (

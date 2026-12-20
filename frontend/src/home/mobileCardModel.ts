@@ -1,6 +1,6 @@
 import type { Control, Home } from "../types";
 import type { CardConfig, GridItem } from "./homeGridModel";
-import { controlState } from "../controlState";
+import { controlState, currentControlState } from "../controlState";
 import { numeric, overview, temperature, usable } from "./homeModel";
 import { weatherLabel } from "./weatherPresentation";
 
@@ -126,6 +126,9 @@ export function mobileCardSummary(
   if (!usable(control))
     return {
       ...missing(),
+      ...(control.domain === "binary_sensor" && {
+        reading: currentControlState(control, lang),
+      }),
       icon: control.domain,
       climateTone: control.domain === "climate" ? "off" : undefined,
     };

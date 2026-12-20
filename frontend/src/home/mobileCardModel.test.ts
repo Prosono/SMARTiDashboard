@@ -50,6 +50,24 @@ const summary = (c: Control, id = "test", config = defaultCardConfig()) =>
   );
 
 describe("phone tile readings", () => {
+  it("uses the chosen binary sensor labels without treating a missing reading as idle", () => {
+    const attributes = {
+      device_class: "motion",
+      smarti_display_as: "presence",
+    };
+    expect(summary(control("binary_sensor", "off", attributes)).reading).toBe(
+      "Ingen tilstedeværelse",
+    );
+    expect(summary(control("binary_sensor", "on", attributes)).reading).toBe(
+      "Tilstedeværelse",
+    );
+    expect(
+      summary(control("binary_sensor", "unknown", attributes)),
+    ).toMatchObject({
+      reading: "Ukjent",
+      unavailable: true,
+    });
+  });
   it("distinguishes a measured zero, missing values and a disconnected home", () => {
     expect(
       summary(control("sensor", "0", { unit_of_measurement: "W" })).reading,

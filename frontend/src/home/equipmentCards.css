@@ -116,6 +116,33 @@ html[data-home-style="harmony"] {
     margin-right: 6px;
     vertical-align: middle;
   }
+  /* Fit long status words in the space left beside the portrait. */
+  .equipment-card[data-domain="binary_sensor"]:is(
+      [data-art="movement"],
+      [data-art="motion"],
+      [data-art="presence"],
+      [data-art="tamper"]
+    )
+    .equipment-reading-group {
+    container-type: inline-size;
+    .harmony-device-reading {
+      font-size: clamp(15px, 13cqi, 28px);
+      text-wrap: balance;
+    }
+    .harmony-device-reading > svg {
+      width: 0.95em;
+      height: 0.95em;
+      margin-right: 0.2em;
+    }
+  }
+  [data-card-tone="cool"]
+    .equipment-card[data-domain="binary_sensor"][data-attention="true"]
+    .harmony-device-reading {
+    color: var(--text);
+    > svg {
+      color: var(--equipment-orange);
+    }
+  }
   .equipment-measurement {
     display: inline-flex;
     align-items: baseline;

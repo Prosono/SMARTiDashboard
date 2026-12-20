@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { Control, Home } from "../types";
-import { controlState } from "../controlState";
+import { currentControlState } from "../controlState";
 import { CardPresentation, CardTitle } from "./CardPresentation";
 import { CardDeviceMetadata } from "./CardDeviceMetadata";
 import { MobileCardArtwork } from "./MobileCardArtwork";
@@ -294,15 +294,12 @@ export function PhoneDeviceCard({
         ["door", "window", "opening", "garage_door"].includes(
           String(c.attributes.device_class),
         )));
-  const state = !available
-    ? offline || !home.connected
+  const state =
+    offline || !home.connected
       ? en
         ? "Disconnected"
         : "Frakoblet"
-      : en
-        ? "Unavailable"
-        : "Utilgjengelig"
-    : controlState(c, c.state, lang);
+      : currentControlState(c, lang);
   return (
     <CardPresentation.Provider value={config || {}}>
       {climatePage ? (

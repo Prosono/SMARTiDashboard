@@ -1,5 +1,11 @@
 # Equipment card artwork
 
+## Sensor artwork and Show as
+
+Temperature and humidity have distinct illustrations. Motion, presence and tampering
+each use an active and an idle image. The hardware detector remains a separate
+choice. See the [eight images, original references and prompts](../../../../docs/ARTWORK_SENSOR_STATES.md).
+
 ## Shared updates — 4 November 2026
 
 The switch and PIR portraits have been replaced with black models. New window

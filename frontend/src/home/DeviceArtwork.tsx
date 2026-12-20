@@ -2,7 +2,8 @@ import { useContext, useState, type ElementType } from "react";
 import type { Control } from "../types";
 import { CardIcon, CardPresentation, cardImageURL } from "./CardPresentation";
 import { EquipmentArtwork } from "./EquipmentArtwork";
-import { isAirConditioner, type EquipmentArt } from "./equipmentModel";
+import type { EquipmentArt } from "./equipmentModel";
+import { displayKind } from "./displayAs";
 import { mediaDeviceArtwork } from "./mediaDeviceArtwork";
 import { deviceAppearance } from "./deviceAppearance";
 import { sensorDeviceArtwork } from "./sensorDeviceArtwork";
@@ -26,12 +27,13 @@ export function DeviceArtwork({
   const { Icon: DefaultIcon } = deviceAppearance(c);
   const Icon = fallback || DefaultIcon;
   const custom = image && image !== "auto";
+  const suggested = displayKind(c) ? undefined : equipmentKind;
   const url = custom
     ? cardImageURL(image)
-    : equipmentKind
+    : suggested
       ? null
       : c.domain === "sensor"
-        ? sensorDeviceArtwork(c)
+        ? sensorDeviceArtwork(c, available)
         : c.domain === "media_player"
           ? mediaDeviceArtwork(c)
           : c.domain === "vacuum"
@@ -41,7 +43,7 @@ export function DeviceArtwork({
               : null;
   const equipment =
     !custom &&
-    (equipmentKind ||
+    (suggested ||
       [
         "light",
         "switch",
@@ -78,10 +80,7 @@ export function DeviceArtwork({
         <EquipmentArtwork
           c={c}
           compact
-          kind={
-            equipmentKind ||
-            (isAirConditioner(c) ? "air-conditioner" : undefined)
-          }
+          kind={suggested}
           available={available && c.availability === "available"}
         />
       ) : (

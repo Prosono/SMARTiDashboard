@@ -1,5 +1,8 @@
 import { useContext, useId, useState, type CSSProperties } from "react";
 import { CardPresentation } from "./CardPresentation";
+import { sensorPortrait } from "./sensorDeviceArtwork";
+import { mediaDeviceArtwork } from "./mediaDeviceArtwork";
+import { displayKind } from "./displayAs";
 import type { Control } from "../types";
 import {
   equipmentArt,
@@ -23,7 +26,7 @@ export function EquipmentArtwork({
   compact?: boolean;
 }) {
   const appearance = useContext(CardPresentation);
-  const art = override || equipmentArt(c),
+  const art = override && !displayKind(c) ? override : equipmentArt(c),
     id = useId().replaceAll(":", "");
   const [failed, fail] = useState("");
   const active =
@@ -33,10 +36,16 @@ export function EquipmentArtwork({
       (c.state === "closed" ? 0 : c.state === "open" ? 100 : null))
     : null;
   const level = (position ?? 50) / 100;
-  const portrait = equipmentPortrait(c, art, available);
-  const image = portrait
-    ? new URL(`home/equipment/${portrait}.webp`, document.baseURI).href
-    : null;
+  const portrait =
+    c.domain === "sensor" && !override
+      ? sensorPortrait(c, available)
+      : equipmentPortrait(c, art, available);
+  const image =
+    c.domain === "media_player" && !override
+      ? mediaDeviceArtwork(c)
+      : portrait
+        ? new URL(`home/equipment/${portrait}.webp`, document.baseURI).href
+        : null;
   if (appearance.image && appearance.image !== "auto") return null;
   if (image && image !== failed)
     return (
@@ -61,7 +70,10 @@ export function EquipmentArtwork({
   const kind =
     art === "movement" && portrait !== "movement"
       ? "motion"
-      : isHouseholdApplianceArt(art)
+      : isHouseholdApplianceArt(art) ||
+          art === "panel-heater" ||
+          art === "tamper" ||
+          (art === "presence" && !portrait)
         ? "generic"
         : art;
   return (

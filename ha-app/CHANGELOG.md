@@ -1,3 +1,7 @@
+## 1.36.179
+- Under «Enheter» kan en administrator velge «Vis som» for å endre hvordan en enhet vises for alle i hjemmet. Velg «Automatisk» for å gå tilbake. Målinger og automasjoner beholdes.
+- Temperatur og luftfuktighet har fått egne bilder. Bildene for bevegelse, tilstedeværelse og manipulering skifter med sensorens status. Manglende målinger vises som ukjent eller utilgjengelig.
+
 ## 1.36.178
 - Velg «Bruk scener» på rutinekortet for å kjøre én eller flere scener i rekkefølge. Du kan også legge til scener i en eksisterende rutine.
 - SMARTi kontrollerer Z-Wave JS ved systemoppdateringer. Ved behov oppdateres den lokale Z-Wave-appen med sikkerhetskopi, og forbindelsen kontrolleres før Core fortsetter.

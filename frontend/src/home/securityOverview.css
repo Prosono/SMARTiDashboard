@@ -5,6 +5,17 @@
   color: var(--text);
   min-width: 0;
 }
+@media (max-width: 350px) {
+  html[data-home-style="harmony"]
+    .security-overview
+    .phone-security
+    .phone-security-state {
+    gap: 4px;
+    font-size: 12px;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+}
 .security-heading {
   display: flex;
   gap: 18px;

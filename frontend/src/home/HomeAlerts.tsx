@@ -1,9 +1,9 @@
 import { useContext, useState } from "react";
 import { BatteryLow, ChevronRight, TriangleAlert } from "lucide-react";
 import type { Home } from "../types";
-import { controlState } from "../controlState";
+import { currentControlState } from "../controlState";
 import { deviceName } from "./deviceMetadata";
-import { usable, type DashboardAlert } from "./homeModel";
+import type { DashboardAlert } from "./homeModel";
 import { MetricDeviceRenderer } from "./MetricDetails";
 import { SettingsDialog } from "./SettingsDialog";
 import "./homeAlerts.css";
@@ -22,8 +22,7 @@ export function alertStatus(alert: DashboardAlert, lang: string) {
     );
     return level === undefined ? text : `${text}: ${level} %`;
   }
-  const c = alert.control;
-  return controlState(c, usable(c) ? c.state : c.availability, lang);
+  return currentControlState(alert.control, lang);
 }
 
 export function HomeAlertsDialog({

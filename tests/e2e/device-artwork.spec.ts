@@ -52,6 +52,10 @@ const controls = [
     availability: "unknown",
   },
   control("presence", "binary_sensor", { device_class: "occupancy" }),
+  control("empty-room", "binary_sensor", { device_class: "presence" }, "off"),
+  control("tamper", "binary_sensor", { device_class: "tamper" }),
+  control("secure", "binary_sensor", { device_class: "tamper" }, "off"),
+  control("humid", "sensor", { device_class: "humidity", unit_of_measurement: "%" }, "40"),
   control("open-window", "binary_sensor", { device_class: "window" }),
   {
     ...control(
@@ -240,6 +244,10 @@ test("all-device visuals reuse shared artwork and semantic icons at phone, table
         ["active-motion", "movement"],
         ["unknown-motion", "motion"],
         ["presence", "presence"],
+        ["empty-room", "presence-idle"],
+        ["tamper", "tamper"],
+        ["secure", "tamper-idle"],
+        ["humid", "humidity-sensor"],
         ["open-window", "window-open"],
         ["front-lock", "lock"],
         ["media", "speaker-white"],
@@ -260,7 +268,7 @@ test("all-device visuals reuse shared artwork and semantic icons at phone, table
         ["backup_next", "backup"],
         ["backup_state", "backup"],
         ["ac_mode", "air-conditioner"],
-        ["people", "presence"],
+        ["people", "data"],
         ["generic", "data"],
       ]) {
         const card = await inventoryRow(page, id);

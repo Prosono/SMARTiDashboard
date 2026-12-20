@@ -1,5 +1,5 @@
 import { LightColor } from "./LightColor";
-import { controlState } from "./controlState";
+import { currentControlState } from "./controlState";
 import { ProtocolLogo } from "./ProtocolLogo";
 import { Thermostat } from "./Thermostat";
 import { useEffect, useState } from "react";
@@ -402,8 +402,9 @@ export function DeviceControl({
       <div>
         <strong>{c.name}</strong>
         <span>
-          {controlState(c, c.state, no ? "nb" : "en")}{" "}
-          {String(c.attributes.unit_of_measurement ?? "")}
+          {currentControlState(c, no ? "nb" : "en")}{" "}
+          {c.availability === "available" &&
+            String(c.attributes.unit_of_measurement ?? "")}
         </span>
       </div>
       {power && (

@@ -1,6 +1,7 @@
 import type { Control, Home } from "../types";
 import { numeric, usable } from "./homeModel";
 import { equipmentPortraitKinds } from "./equipmentAssets";
+import { displayKind } from "./displayAs";
 export { deviceBattery } from "./deviceMetadata";
 
 const householdApplianceTypes = [
@@ -68,6 +69,7 @@ export type EquipmentArt =
   | "motion"
   | "movement"
   | "presence"
+  | "tamper"
   | "smoke"
   | "leak"
   | "alarm"
@@ -78,6 +80,7 @@ export type EquipmentArt =
   | "garage"
   | "fan"
   | "thermostat"
+  | "panel-heater"
   | "air-conditioner"
   | "water-heater"
   | HouseholdApplianceArt
@@ -146,6 +149,10 @@ export function isAirConditioner(c: Control) {
 }
 
 export function equipmentArt(c: Control): EquipmentArt {
+  // Measurement controls use sensorArtworkKind. Their units and the battery
+  // layout must still follow the actual measurement, even with a chosen image.
+  const selected = displayKind(c);
+  if (selected && c.domain !== "sensor") return selected as EquipmentArt;
   const deviceClass = String(c.attributes.device_class || "");
   if (c.domain === "light") {
     const chosen = String(c.attributes.smarti_icon || "auto");
@@ -232,6 +239,7 @@ export function equipmentArt(c: Control): EquipmentArt {
           motion: "movement",
           occupancy: "presence",
           presence: "presence",
+          tamper: "tamper",
           smoke: "smoke",
           gas: "smoke",
           carbon_monoxide: "smoke",
@@ -253,11 +261,13 @@ export function equipmentPortrait(
       return "window-closed";
     return null;
   }
-  if (kind === "movement") {
-    if (!available || !usable(c)) return "motion";
-    if (c.state === "on") return "movement";
-    if (c.state === "off") return "movement-idle";
-    return "motion";
+  if (kind === "movement" || kind === "presence" || kind === "tamper") {
+    if (available && usable(c)) {
+      if (c.state === "on") return kind;
+      if (c.state === "off") return `${kind}-idle`;
+    }
+    // A missing reading must never display "all clear" or an empty home.
+    return kind === "movement" ? "motion" : null;
   }
   return equipmentPortraitKinds.has(kind) ? kind : null;
 }

@@ -1,19 +1,22 @@
 import type { Control } from "../types";
 
-export type MediaArtworkKind =
-  | "tv"
-  | "streamer"
-  | "speaker"
-  | "mini"
-  | "phone"
-  | "soundbar"
-  | "projector"
-  | "speaker-white"
-  | "box"
-  | "headphones"
-  | "tablet"
-  | "sonos"
-  | "home-cinema";
+export const mediaPictures = [
+  { id: "tv", nb: "TV", en: "TV" },
+  { id: "streamer", nb: "Strømmeenhet", en: "Streaming stick" },
+  { id: "box", nb: "Medieboks", en: "Streaming box" },
+  { id: "speaker", nb: "Høyttaler", en: "Speaker" },
+  { id: "speaker-white", nb: "Hvit høyttaler", en: "White speaker" },
+  { id: "mini", nb: "Liten høyttaler", en: "Small speaker" },
+  { id: "soundbar", nb: "Lydplanke", en: "Soundbar" },
+  { id: "phone", nb: "Telefon", en: "Phone" },
+  { id: "projector", nb: "Projektor", en: "Projector" },
+  { id: "headphones", nb: "Hodetelefoner", en: "Headphones" },
+  { id: "tablet", nb: "Nettbrett", en: "Tablet" },
+  { id: "sonos", nb: "Sonos-høyttaler", en: "Sonos speaker" },
+  { id: "home-cinema", nb: "Hjemmekino", en: "Home cinema" },
+] as const;
+
+export type MediaArtworkKind = (typeof mediaPictures)[number]["id"];
 
 // Only use the hints available to SMARTi; a manually chosen type takes precedence.
 export function mediaArtworkKind(control: Control): MediaArtworkKind | null {

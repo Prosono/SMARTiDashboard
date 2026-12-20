@@ -5,7 +5,6 @@ import { cardImageURL, photoImages } from "./CardPresentation";
 import { EquipmentArtwork } from "./EquipmentArtwork";
 import { mediaDeviceArtwork } from "./mediaDeviceArtwork";
 import { usable } from "./homeModel";
-import { isAirConditioner } from "./equipmentModel";
 import { sensorDeviceArtwork } from "./sensorDeviceArtwork";
 import { deviceAppearance } from "./deviceAppearance";
 
@@ -43,7 +42,8 @@ export function MobileCardArtwork({
   if (!image && control?.domain === "media_player")
     image = mediaDeviceArtwork(control) || undefined;
   if (!image && control?.domain === "sensor")
-    image = sensorDeviceArtwork(control) || undefined;
+    image =
+      sensorDeviceArtwork(control, !offline && home.connected) || undefined;
   const Fallback = control ? deviceAppearance(control).Icon : ImageOff;
   const equipment =
     control &&
@@ -87,7 +87,6 @@ export function MobileCardArtwork({
       ) : equipment ? (
         <EquipmentArtwork
           c={control}
-          kind={isAirConditioner(control) ? "air-conditioner" : undefined}
           available={!offline && home.connected && usable(control)}
         />
       ) : (
