@@ -253,7 +253,7 @@ test("device first flow uses names, attributes and available actions", async ({
   );
   await page
     .getByRole("button", {
-      name: desktop ? "Lagre flyten" : "Lagre automasjon",
+      name: "Lagre flyten",
       exact: true,
     })
     .click();

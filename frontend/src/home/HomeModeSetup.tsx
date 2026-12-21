@@ -10,33 +10,33 @@ import {
 import { api, ApiError } from "../api";
 import type { Home } from "../types";
 import { EntityPicker } from "../manage/EntityPicker";
+import { operationId } from "../manage/operationId";
 import { SettingsDialog } from "./SettingsDialog";
 import { SceneEditor, type SceneDraft } from "./Scenes";
 import { RoutineScenes } from "./RoutineScenes";
+import type { Routine } from "./RoutineCard";
 import { usable } from "./homeModel";
 import "./homeModeSetup.css";
 
-export type HomeMode = "home" | "away" | "night" | "holiday";
-
 /** Native scene creation and explicit mode binding. Neither operation runs devices. */
 export function HomeModeSetup({
-  mode,
-  label,
+  routine,
   home,
   offline,
   lang,
   close,
   saved,
 }: {
-  mode: HomeMode;
-  label: string;
+  routine: Routine | null;
   home: Home;
   offline: boolean;
   lang: string;
   close: () => void;
-  saved: () => void;
+  saved: (id: string) => void;
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
+  const mode = routine?.id;
+  const originalName = routine?.label ?? "";
   const qc = useQueryClient();
   const opener = useRef(document.activeElement as HTMLElement | null);
   useEffect(
@@ -48,19 +48,23 @@ export function HomeModeSetup({
   const [view, setView] = useState<"choice" | "existing" | "scenes" | "create">(
     "choice",
   );
+  const [routineId] = useState(() => mode ?? operationId().replaceAll("-", ""));
+  const [name, setName] = useState(originalName);
+  const label = name.trim();
+  const custom = !routine || routine.custom || label !== originalName;
   const [selected, setSelected] = useState("");
   const [sceneIds, setSceneIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const created = useRef<string | null>(null);
   const [persisted, setPersisted] = useState(false);
-  const [initial] = useState<SceneDraft>(() => ({
+  const initial: SceneDraft = {
     name: label,
     icon: mode === "night" ? "mdi:weather-night" : "mdi:home",
     entities: {},
     revision: "",
     preserved: [],
-  }));
+  };
   const routines = home.controls.filter((c) =>
     ["script", "automation"].includes(c.domain),
   );
@@ -77,14 +81,19 @@ export function HomeModeSetup({
       qc.invalidateQueries({ queryKey: ["home-preferences"] }),
       qc.invalidateQueries({ queryKey: ["scenes"] }),
     ]);
-    saved();
+    saved(routineId);
   }
   async function bind([id, ...scenes]: string[], signal?: AbortSignal) {
-    if (!id) throw new Error("missing_routine");
+    if (!id || !label) throw new Error("missing_routine");
     await api(
-      `home/modes/${mode}`,
-      "PUT",
-      { control_id: id, scene_ids: scenes },
+      mode ? `home/modes/${mode}` : "home/modes",
+      mode ? "PUT" : "POST",
+      {
+        control_id: id,
+        scene_ids: scenes,
+        ...(!mode && { id: routineId }),
+        ...(label !== originalName && { name: label }),
+      },
       signal,
     );
   }
@@ -163,7 +172,7 @@ export function HomeModeSetup({
         home={home}
         lang={lang}
         offline={disconnected}
-        routine={{ label, persisted, ...selection }}
+        routine={{ label, custom, persisted, ...selection }}
         persist={persist}
         close={close}
         saved={refresh}
@@ -171,7 +180,11 @@ export function HomeModeSetup({
     );
   return (
     <SettingsDialog
-      title={t(`Rutine for ${label}`, `Routine for ${label}`)}
+      title={
+        mode
+          ? t(`Rutine for ${originalName}`, `Routine for ${originalName}`)
+          : t("Legg til rutine", "Add routine")
+      }
       lang={lang}
       busy={busy}
       compact
@@ -181,20 +194,33 @@ export function HomeModeSetup({
       <div className="home-mode-setup">
         {view === "choice" ? (
           <>
-            <p>
-              {t(
-                `Hva skal skje når du aktiverer ${label}?`,
-                `What should happen when you activate ${label}?`,
-              )}
-            </p>
+            <label className="home-mode-input">
+              {t("Rutinenavn", "Routine name")}
+              <input
+                type="text"
+                maxLength={80}
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t(
+                  "For eksempel Filmkveld",
+                  "For example Movie night",
+                )}
+              />
+            </label>
+            <p>{t("Hva skal rutinen gjøre?", "What should the routine do?")}</p>
             <button
               className="home-mode-choice"
-              disabled={disconnected}
+              disabled={disconnected || !label}
               onClick={() => setView("create")}
             >
               <Plus size={22} />
               <span>
-                <strong>{t("Lag ny rutine", "Create routine")}</strong>
+                <strong>
+                  {mode
+                    ? t("Lag ny rutine", "Create routine")
+                    : t("Styr enheter", "Control devices")}
+                </strong>
                 <small>
                   {t(
                     "Velg enheter og legg til scener.",
@@ -206,7 +232,7 @@ export function HomeModeSetup({
             </button>
             <button
               className="home-mode-choice"
-              disabled={disconnected || !hasScenes}
+              disabled={disconnected || !label || !hasScenes}
               onClick={() => setView("scenes")}
             >
               <Clapperboard size={22} />
@@ -228,7 +254,7 @@ export function HomeModeSetup({
             </button>
             <button
               className="home-mode-choice"
-              disabled={disconnected || !routines.length}
+              disabled={disconnected || !label || !routines.length}
               onClick={() => setView("existing")}
             >
               <LayoutGrid size={22} />
@@ -273,8 +299,8 @@ export function HomeModeSetup({
                     "Scenes run in the order you add them.",
                   )
                 : t(
-                    `Velg rutinen som skal kjøres i ${label}-modus.`,
-                    `Choose the routine to run in ${label} mode.`,
+                    `Velg hva «${label}» skal starte.`,
+                    `Choose what “${label}” should start.`,
                   )}
             </p>
             <fieldset disabled={busy || disconnected}>
@@ -325,7 +351,9 @@ export function HomeModeSetup({
               >
                 {busy
                   ? t("Lagrer…", "Saving…")
-                  : t(`Bruk i ${label}-modus`, `Use in ${label} mode`)}
+                  : custom
+                    ? t("Lagre rutine", "Save routine")
+                    : t(`Bruk i ${label}-modus`, `Use in ${label} mode`)}
               </button>
             </fieldset>
           </>

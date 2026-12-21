@@ -1,0 +1,81 @@
+.flow-light-color {
+  min-width: 0;
+  container-type: inline-size;
+}
+.flow-light-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.flow-light-heading button[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.flow-light-heading i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #17223624;
+}
+.flow-light-swatches {
+  width: min(100%, 360px);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding-block: 4px;
+}
+@container (width < 264px) {
+  .flow-light-swatches {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.flow-inspector .flow-light-swatches :is(button, label) {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  background: none;
+}
+.flow-light-swatches i {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 32px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #17223624;
+}
+.flow-light-swatches svg {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 50%;
+  padding: 2px;
+  box-sizing: content-box;
+}
+.flow-color-wheel,
+.flow-light-swatches label i {
+  background: conic-gradient(
+    #ff3646,
+    #ffb565,
+    #00dd84,
+    #2564ff,
+    #c441ff,
+    #ff3646
+  );
+}
+.flow-light-swatches
+  :is([aria-pressed="true"], [data-selected], label:focus-within)
+  i {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.flow-light-swatches label input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  cursor: pointer;
+}

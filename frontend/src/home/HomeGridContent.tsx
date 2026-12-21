@@ -17,7 +17,8 @@ import {
 } from "./CardPresentation";
 import type { CardTone } from "./cardToneModel";
 import { MobileCardTile, type MobileCardProps } from "./MobileCardTile";
-import { CardLivePreview } from "./CardLivePreview";
+import { CardCamera, CardLivePreview } from "./CardLivePreview";
+import type { CameraHandoff } from "./cameraPlayback";
 import { MetricDeviceRenderer } from "./MetricDetails";
 
 /** Cards never scroll internally. Unusually dense/small cards offer the full view. */
@@ -46,6 +47,7 @@ export function HomeGridContent({
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const camera = useRef<CameraHandoff | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [expanded, expand] = useState(false);
   const renderDevice = useContext(MetricDeviceRenderer);
@@ -95,8 +97,10 @@ export function HomeGridContent({
   const open = openDetails || (() => expand(true));
 
   return (
-    <>
-      {mobile && phoneContent ? (
+    <CardCamera.Provider value={camera}>
+      {mobile && config?.type === "button" ? (
+        children
+      ) : mobile && phoneContent ? (
         phoneContent(open)
       ) : mobile ? (
         <MobileCardTile {...mobile} onOpen={open} />
@@ -109,7 +113,8 @@ export function HomeGridContent({
         >
           {config &&
             cardImageURL(config.image) &&
-            config.type !== "picture" && (
+            config.type !== "picture" &&
+            config.type !== "button" && (
               <img
                 className="personal-card-backdrop"
                 data-photo={photoImages.has(config.image) || undefined}
@@ -163,6 +168,6 @@ export function HomeGridContent({
           )}
         </SettingsDialog>
       )}
-    </>
+    </CardCamera.Provider>
   );
 }

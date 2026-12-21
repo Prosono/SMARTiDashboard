@@ -977,6 +977,32 @@ html[data-home-style="harmony"] {
   .card-builder-intents {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .card-builder-intents > button.card-intent-button {
+    grid-column: 1/-1;
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    align-items: center;
+    padding: 0;
+  }
+  .card-intent-button .card-intent-art {
+    height: 100%;
+    min-height: 90px;
+    margin: 0;
+  }
+  .card-builder-intents > button.card-intent-button > span {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 36px 14px 16px;
+    gap: 4px;
+  }
+  .card-button-options small {
+    color: var(--muted);
+    font-size: 13px;
+    display: block;
+    margin-top: 6px;
+  }
+  .card-device-options small {
+    overflow-wrap: anywhere;
+  }
   .card-intent-time {
     display: flex;
     align-items: center;

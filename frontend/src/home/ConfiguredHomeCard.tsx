@@ -18,6 +18,7 @@ import { CameraCard } from "./HomeMedia";
 import { controlState } from "../controlState";
 import { isAmbientType } from "./ambientModel";
 import { AmbientCard } from "./AmbientCard";
+import { ButtonCard } from "./ButtonCard";
 import { CardDeviceMetadata } from "./CardDeviceMetadata";
 
 function StatusCard({
@@ -124,6 +125,16 @@ export function ConfiguredHomeCard({
   let content: ReactNode;
   if (isAmbientType(config.type))
     content = <AmbientCard config={config} home={home} lang={lang} />;
+  else if (config.type === "button")
+    content = (
+      <ButtonCard
+        key={config.sources[0] + config.button_action}
+        config={config}
+        home={home}
+        offline={offline}
+        lang={lang}
+      />
+    );
   else if (config.type === "graph")
     content = (
       <MultiSourceCard

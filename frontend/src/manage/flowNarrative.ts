@@ -1,4 +1,5 @@
 import type { Home } from "../types";
+import { lightColors, rgbToHex } from "./flowLightColorModel";
 import { entityState } from "./entityWords";
 import { flowGroups, has } from "./flowStructure";
 import {
@@ -47,6 +48,7 @@ export function flowNarrative(
   home: Home,
   lang: string,
   recipientLabels?: ReadonlyMap<string, string>,
+  triggers?: any[],
 ): FlowNarrative {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
   const name = (id: any): string => {
@@ -397,12 +399,31 @@ export function flowNarrative(
       text(row.value_template || kind),
       held(),
     );
-  if (kind === "trigger" && isCondition)
+  if (kind === "trigger" && isCondition) {
+    const ids = items(row.id);
+    const names =
+      triggers && !triggers.some((event) => event?.triggers)
+        ? ids.flatMap((id) => {
+            const matches = triggers.filter(
+              (event, index) =>
+                String(event?.id ?? index) === id &&
+                (event?.trigger || event?.platform) &&
+                !event?.condition,
+            );
+            return matches.length
+              ? matches.map(
+                  (item) => flowNarrative(item, "triggers", home, lang).title,
+                )
+              : [t("Ukjent hendelse", "Unknown event")];
+          })
+        : undefined;
     return result(
       t("Startet av en bestemt hendelse", "Started by a specific event"),
-      t("Utløser-ID: ", "Trigger ID: ") +
-        items(row.id).join(t(" eller ", " or ")),
+      names
+        ? names.join(t(" eller ", " or "))
+        : t("Utløser-ID: ", "Trigger ID: ") + ids.join(t(" eller ", " or ")),
     );
+  }
   if (kind === "zone" || kind === "geo_location")
     return result(
       isCondition
@@ -751,6 +772,7 @@ export function flowNarrative(
       color_temp_kelvin: ["Fargetemperatur", "Color temperature"],
       color_name: ["Farge", "Color"],
       rgb_color: ["RGB-farge", "RGB color"],
+      effect: ["Lyseffekt", "Light effect"],
       hs_color: ["Farge / metning", "Hue / saturation"],
       message: ["Melding", "Message"],
       title: ["Tittel", "Title"],
@@ -766,6 +788,13 @@ export function flowNarrative(
           .map(([k, v]) => {
             if (["code", "password", "token", "api_key"].includes(k))
               return t("Tilgangskode er satt", "Access credential is set");
+            if (k === "rgb_color") {
+              const hex = rgbToHex(v);
+              if (hex) {
+                const preset = lightColors.find(([value]) => hex === value);
+                return preset ? t(preset[1], preset[2]) : hex.toUpperCase();
+              }
+            }
             let value = text(v);
             if (k === "volume_level" && typeof v === "number")
               value = `${Math.round(v * 100)} %`;

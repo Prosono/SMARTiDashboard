@@ -1,3 +1,11 @@
+import { readPreference, writePreference } from "../preferences";
+import { rgbToHex } from "./flowLightColorModel";
+import { phoneNodes, phoneOutlet, phoneRoutes } from "./flowPhoneLayout";
+import { FlowConnectBar, connectionModes } from "./FlowConnectBar";
+import { branchPreview, compactStep } from "./flowBranchPreview";
+import type { SimStatus } from "./flowSimulation";
+import { FlowStart, FlowNavigator, FlowBranchMenu } from "./FlowCanvasTools";
+import { SettingsDialog } from "../home/SettingsDialog";
 import { FlowTestPanel, simulationStatus } from "./FlowTestPanel";
 import { useFlowSimulation } from "./useFlowSimulation";
 import { FlowDeviceLibrary } from "./FlowDeviceLibrary";
@@ -17,6 +25,8 @@ import {
 } from "react";
 import {
   GripHorizontal,
+  Search,
+  ChevronRight,
   Minus,
   Plus,
   LocateFixed,
@@ -26,6 +36,7 @@ import {
   Play,
   Grid2X2,
   Cable,
+  Rows3,
   Trash2,
   X,
   Link2,
@@ -41,6 +52,8 @@ import { canvasModel } from "./flowCanvasModel";
 import { readFlowPath, flowGroups, type FlowPath } from "./flowStructure";
 import { flowNarrative as flowSummary } from "./flowNarrative";
 import { type FlowKind as FlowKey } from "./flowPresentation";
+const clampZoom = (value: number) =>
+  Math.max(0.2, Math.min(1.4, Math.round(value * 100) / 100));
 export function FlowCanvas({
   config,
   home,
@@ -52,6 +65,7 @@ export function FlowCanvas({
   canAdd = true,
   onRemove,
   onConnect,
+  historyRevision = 0,
   selected,
   testMode = false,
 }: {
@@ -64,18 +78,26 @@ export function FlowCanvas({
   canAdd?: boolean;
   onAddRow: (k: FlowKey, row: Record<string, any>) => void;
   onRemove: (p: FlowPath) => void;
+  historyRevision?: number;
   onConnect: (patch: Record<string, any>) => void;
   selected: FlowPath | null;
   testMode?: boolean;
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
   const simulation = useFlowSimulation(config, home, lang, testMode);
+  const [current, setCurrent] = useState<string | null>(null);
   const selectCard = useCallback(
-    (path: FlowPath) => (testMode ? simulation.seekNode(path) : onSelect(path)),
+    (path: FlowPath) => {
+      if (testMode) return simulation.seekNode(path);
+      setCurrent(JSON.stringify(path));
+      onSelect(path);
+    },
     [testMode, simulation.seekNode, onSelect],
   );
   const libraryId = useId();
+  const [showBranches, setShowBranches] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [deleting, setDeleting] = useState<FlowPath | null>(null);
   const [showOptions, setShowOptions] = useState(false);
   const options = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -126,51 +148,121 @@ export function FlowCanvas({
   );
   const [librarySearch, setLibrarySearch] = useState("");
   const [libraryKind, setLibraryKind] = useState<FlowKey | "all">("all");
+  const searchField = useRef<HTMLInputElement>(null);
+  function openLibrary(kind: FlowKey | "all") {
+    cancelConnection();
+    setLibrarySearch("");
+    setLibraryKind(kind);
+    setLibraryTab("presets");
+    setShowLibrary(true);
+    setShowOptions(false);
+    if (matchMedia("(pointer: fine)").matches)
+      requestAnimationFrame(() => searchField.current?.focus());
+  }
+  function closeLibrary() {
+    setShowLibrary(false);
+    addButton.current?.focus();
+  }
   const libraryItems = useMemo(
     () =>
-      (["triggers", "conditions", "actions"] as FlowKey[])
-        .filter((k) => libraryKind === "all" || libraryKind === k)
-        .flatMap((k) => [
-          {
-            k,
-            preset: undefined as string | undefined,
-            label: paletteLabel(k),
-            hint: "",
-            Icon: flowLibraryIcon(k),
-          },
-          ...flowLibrary(k, lang).map((item) => ({
-            k,
-            preset: item.id,
-            label: item.title,
-            hint: item.hint,
-            Icon: flowLibraryIcon(k, item.id),
-          })),
-        ])
-        .filter(
-          (item) =>
-            !item.preset ||
-            `${item.label} ${item.hint}`
-              .toLowerCase()
-              .includes(librarySearch.toLowerCase()),
-        ),
-    [lang, librarySearch, libraryKind],
+      !showLibrary || libraryTab !== "presets"
+        ? []
+        : (["triggers", "conditions", "actions"] as FlowKey[])
+            .filter((k) => libraryKind === "all" || libraryKind === k)
+            .flatMap((k) => [
+              {
+                k,
+                preset: undefined as string | undefined,
+                label: paletteLabel(k),
+                hint: "",
+                Icon: flowLibraryIcon(k),
+              },
+              ...flowLibrary(k, lang)
+                .filter(
+                  (item) => item.id !== "trigger" || config.triggers.length,
+                )
+                .map((item) => ({
+                  k,
+                  preset: item.id,
+                  label: item.title,
+                  hint: item.hint,
+                  Icon: flowLibraryIcon(k, item.id),
+                })),
+            ])
+            .filter(
+              (item) =>
+                (!item.preset && !librarySearch.trim()) ||
+                `${item.label} ${item.hint}`
+                  .toLowerCase()
+                  .includes(librarySearch.trim().toLowerCase()),
+            ),
+    [
+      lang,
+      librarySearch,
+      libraryKind,
+      showLibrary,
+      libraryTab,
+      config.triggers.length,
+    ],
   );
+  const [phone, setPhone] = useState(
+    () => matchMedia("(max-width: 720px)").matches,
+  );
+  const [phoneView, setPhoneView] = useState(() =>
+    readPreference("smarti-flow-phone", "stack", ["stack", "free"]),
+  );
+  useEffect(() => {
+    const media = matchMedia("(max-width: 720px)");
+    const update = () => setPhone(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const stacked = phone && phoneView === "stack";
+  const manyStarts = config.triggers.length > 1;
   const [showGrid, setShowGrid] = useState(true);
   const [showLines, setShowLines] = useState(true);
-  const [palette, setPalette] = useState("vivid");
+  const [palette, setPalette] = useState(() =>
+    readPreference("smarti-flow-colors", "rgb", ["rgb", "vivid", "calm"]),
+  );
   const [connectionMode, setConnectionMode] =
     useState<ConnectionMode>("sequence");
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   const [linkTarget, setLinkTarget] = useState<string | null>(null);
-  const [linkPoint, setLinkPoint] = useState<{ x: number; y: number } | null>(
-    null,
-  );
+  const [linkPoint, setLinkPoint] = useState<{
+    from: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [connectionMessage, setConnectionMessage] = useState("");
   const wireDrag = useRef<{ x: number; y: number; moved: boolean } | null>(
     null,
   );
   const ignorePortClick = useRef(false);
   const plane = useRef<HTMLDivElement>(null);
+  const modesFor = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id);
+    return node?.path
+      ? connectionModes(node, readFlowPath(config, node.path), config)
+      : [];
+  };
+  function beginConnection(id: string, to?: string) {
+    const choices = modesFor(id);
+    const mode =
+      choices.find((m) =>
+        to
+          ? planConnection(config, id, to, m, lang, graph).ok
+          : graph.nodes.some(
+              (n) => planConnection(config, id, n.id, m, lang, graph).ok,
+            ),
+      ) || "sequence";
+    setConnectionMode(mode);
+    setShowLines(true);
+    setShowOptions(false);
+    if (matchMedia("(max-width: 820px)").matches) setShowLibrary(false);
+    setLinkFrom(id);
+    setLinkTarget(to ?? null);
+    setConnectionMessage("");
+  }
   const pending = useMemo(
     () =>
       linkFrom && linkTarget
@@ -220,6 +312,50 @@ export function FlowCanvas({
     setLinkPoint(null);
     setConnectionMessage("");
   }
+  function confirmConnection() {
+    if (!pending?.ok) return;
+    const next = { ...config, ...pending.patch };
+    // A grouped block is taller than either source. Reflow the workspace
+    // instead of leaving the target hidden under a new branch.
+    const nextPositions: Record<string, { x: number; y: number }> = {};
+    const nextNodes = canvasModel(next, lang).nodes;
+    if (
+      connectionMode === "sequence" &&
+      !stacked &&
+      Object.keys(positions).length
+    ) {
+      for (const n of nextNodes) {
+        const row = n.path && readFlowPath(next, n.path);
+        const old = nodes.find(
+          (prev) => prev.path && readFlowPath(config, prev.path) === row,
+        );
+        if (old) nextPositions[n.id] = { x: old.x, y: old.y };
+      }
+    }
+    const movedCard =
+      linkTarget && graph.nodes.find((n) => n.id === linkTarget)?.path;
+    const updated = nextNodes.find((n) => {
+      if (!n.path || n.kind === "triggers") return false;
+      const row = readFlowPath(next, n.path);
+      if (connectionMode === "sequence" && movedCard)
+        return row === readFlowPath(config, movedCard);
+      return !config[n.kind].includes(row);
+    });
+    const target = updated?.id;
+    if (target) {
+      pendingJump.current = target;
+      setCurrent(target);
+    }
+    setPositions(nextPositions);
+    onConnect(pending.patch);
+    cancelConnection();
+    setConnectionMessage(
+      t(
+        "Koblet i utkastet. Lagre for å ta i bruk endringen.",
+        "Connected in draft. Save to apply the change.",
+      ),
+    );
+  }
   function cancelConnection() {
     setLinkFrom(null);
     setLinkTarget(null);
@@ -250,9 +386,17 @@ export function FlowCanvas({
     left: number;
     top: number;
   } | null>(null);
+  // Anchor the point between both fingers in canvas coordinates. Otherwise
+  // a small zoom near an edge pushes the card being read off the screen.
+  const pinch = useRef<{
+    distance: number;
+    scale: number;
+    x: number;
+    y: number;
+  } | null>(null);
   function zoomTo(value: number) {
     const el = viewport.current;
-    const next = Math.max(0.2, Math.min(1.4, Math.round(value * 100) / 100));
+    const next = clampZoom(value);
     if (!el || next === zoom) return;
     zoomAnchor.current = {
       x: (el.scrollLeft + el.clientWidth / 2) / zoom,
@@ -305,15 +449,60 @@ export function FlowCanvas({
       cancelConnection();
     }
   }, [testMode]);
-  const nodes = useMemo(
-    () => graph.nodes.map((n) => ({ ...n, ...positions[n.id] })),
-    [graph, positions],
-  );
-  const boxes = useMemo(
-    () =>
-      nodes.map((n) => ({ ...n, width: 260, height: heights[n.id] || 150 })),
-    [nodes, heights],
-  );
+  // Give short flows a centred starting point. Long flows stay readable
+  // and can be traversed one card at a time instead of shrinking to fit.
+  const [space, setSpace] = useState({ width: 0, height: 0, scale: 1 });
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const span = Math.max(0, ...graph.nodes.map((n) => n.x + 290));
+    const scale =
+      el.clientWidth >= 800 &&
+      span > el.clientWidth &&
+      el.clientWidth / span >= 0.8
+        ? Math.floor((el.clientWidth / span) * 100) / 100
+        : 1;
+    setZoom(scale);
+    const measure = () =>
+      setSpace({ width: el.clientWidth, height: el.clientHeight, scale });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const nodes = useMemo(() => {
+    if (stacked) return phoneNodes(graph.nodes, heights, space.width || 390);
+    const start = graph.nodes[0]?.x ?? 30;
+    const end = Math.max(0, ...graph.nodes.map((n) => n.x + 260));
+    const triggerY = new Map<string, number>();
+    let stackHeight = 0;
+    for (const node of graph.nodes) {
+      if (node.kind !== "triggers") continue;
+      if (stackHeight) stackHeight += 36;
+      triggerY.set(node.id, stackHeight);
+      stackHeight += heights[node.id] ?? 134;
+    }
+    const centre = Math.max(
+      28 + Math.max(stackHeight, 134) / 2,
+      space.height / space.scale / 2,
+    );
+    const xOffset =
+      Math.max(26, (space.width / space.scale - (end - start)) / 2) - start;
+    return graph.nodes.map((n) => ({
+      ...n,
+      width: 260,
+      height: heights[n.id] || 150,
+      ...(positions[n.id] ?? {
+        x: Math.round(n.x + xOffset),
+        y: Math.round(
+          n.kind === "triggers"
+            ? centre - stackHeight / 2 + triggerY.get(n.id)!
+            : centre - (heights[n.id] ?? 134) / 2,
+        ),
+      }),
+    }));
+  }, [graph, heights, positions, space, stacked]);
+  const boxes = nodes;
   const followedEvent = simulation.result?.events[simulation.cursor - 1];
   const followedNode =
     simulation.frame.activeNode ||
@@ -353,14 +542,24 @@ export function FlowCanvas({
   ]);
   const routeScene = useMemo(() => createWireRouter(), []);
   const routes = useMemo(() => {
-    const routed = routeScene(boxes, graph.edges);
+    const routed = stacked
+      ? phoneRoutes(boxes, graph.edges, manyStarts)
+      : routeScene(boxes, graph.edges);
     const kinds = new Map(boxes.map((n) => [n.id, n.kind]));
     return graph.edges.map((edge, i) => ({
       edge,
       ...routed[i],
       kind: kinds.get(edge.from),
     }));
-  }, [graph, boxes, routeScene]);
+  }, [graph, boxes, routeScene, stacked, manyStarts]);
+  const drawnRoutes =
+    stacked && testMode && manyStarts
+      ? [...routes].sort(
+          (a, b) =>
+            Number(simulation.frame.visited.has(a.edge.from)) -
+            Number(simulation.frame.visited.has(b.edge.from)),
+        )
+      : routes;
   const presentations = useMemo(
     () =>
       new Map(
@@ -379,7 +578,18 @@ export function FlowCanvas({
                       home,
                       lang,
                       recipientLabels,
+                      config.triggers,
                     ),
+              preview: n.path
+                ? branchPreview(
+                    row,
+                    n.path,
+                    config.triggers,
+                    home,
+                    lang,
+                    recipientLabels,
+                  )
+                : [],
               branches: n.path ? flowGroups(row, n.path, lang) : [],
             },
           ];
@@ -387,8 +597,96 @@ export function FlowCanvas({
       ),
     [graph, config, home, lang, recipientLabels],
   );
-  const width = Math.max(1800, ...nodes.map((n) => n.x + 340)),
-    height = Math.max(900, ...nodes.map((n) => n.y + 200));
+  const width = stacked
+      ? space.width
+      : Math.max(
+          1800,
+          ...nodes.map((n) => n.x + Math.max(340, space.width / 2 + 130)),
+        ),
+    height = Math.max(
+      stacked ? space.height : 1100,
+      ...boxes.map((n) => n.y + n.height + (stacked ? 32 : 70)),
+    );
+  const lastLayout = useRef(stacked);
+  useLayoutEffect(() => {
+    if (lastLayout.current === stacked) return;
+    lastLayout.current = stacked;
+    setZoom(1);
+    zoomAnchor.current = null;
+    viewport.current?.scrollTo(0, 0);
+  }, [stacked]);
+  function jump(index: number) {
+    const node = boxes[index],
+      el = viewport.current;
+    if (!node || !el) return;
+    const scale = Math.max(
+      zoom,
+      Math.min(1, (el.clientWidth - 38) / node.width),
+    );
+    setCurrent(node.id);
+    const point = {
+      x: node.x + node.width / 2,
+      y: node.y + node.height / 2,
+      left: el.clientWidth / 2,
+      top: el.clientHeight / 2,
+    };
+    if (scale !== zoom) {
+      zoomAnchor.current = point;
+      setZoom(scale);
+    } else {
+      el.scrollTo({
+        left: point.x * scale - point.left,
+        top: point.y * scale - point.top,
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
+    }
+  }
+  const lastCount = useRef(graph.nodes.length);
+  const pendingJump = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (graph.nodes.length < lastCount.current && !pendingJump.current)
+      setCurrent(null);
+    if (graph.nodes.length > lastCount.current && selected) {
+      pendingJump.current = JSON.stringify(selected.slice(0, 2));
+      setCurrent(pendingJump.current);
+    }
+    if (!selected && pendingJump.current) {
+      const node = boxes.find((n) => n.id === pendingJump.current);
+      const el = viewport.current;
+      pendingJump.current = null;
+      if (
+        node &&
+        el &&
+        (stacked || !positions[node.id]) &&
+        (node.x * zoom < el.scrollLeft ||
+          (node.x + node.width) * zoom > el.scrollLeft + el.clientWidth ||
+          node.y * zoom < el.scrollTop ||
+          (node.y + node.height) * zoom > el.scrollTop + el.clientHeight)
+      ) {
+        el.scrollTo(
+          (node.x + node.width / 2) * zoom - el.clientWidth / 2,
+          (node.y + node.height / 2) * zoom - el.clientHeight / 2,
+        );
+      }
+    }
+    if (!graph.nodes.length) {
+      viewport.current?.scrollTo(0, 0);
+      setCurrent(null);
+    }
+    lastCount.current = graph.nodes.length;
+  }, [graph, selected, boxes, zoom, positions, stacked]);
+  const lastHistory = useRef(historyRevision);
+  useLayoutEffect(() => {
+    if (historyRevision === lastHistory.current) return;
+    lastHistory.current = historyRevision;
+    setPositions({});
+    setCurrent(null);
+    cancelConnection();
+    viewport.current?.scrollTo(0, 0);
+    setZoom(space.scale);
+  }, [historyRevision, space.scale]);
   function move(id: string, x: number, y: number) {
     const next = {
       x: Math.max(10, Math.round(x / 10) * 10),
@@ -469,13 +767,18 @@ export function FlowCanvas({
   return (
     <section
       className={`flow-workspace flow-studio palette-${palette}${showLibrary ? " library-open" : ""}${linkFrom ? " is-linking" : ""}${testMode ? " testing" : ""}${testMode && simulation.playing ? " test-playing" : ""}`}
+      data-phone-stack={stacked || undefined}
       data-test-mode={testMode ? "true" : undefined}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if (
+          e.key === "Escape" &&
+          !(e.target as HTMLElement).closest("dialog")
+        ) {
           if (testMode) simulation.pause();
           paletteDrag.current = null;
           setDragPreview(null);
-          skipPaletteClick.current = true;
+          skipPaletteClick.current = false;
+          if (!showOptions && !linkFrom && showLibrary) closeLibrary();
           cancelConnection();
           if (showOptions) options.current?.querySelector("button")?.focus();
           setShowOptions(false);
@@ -484,6 +787,56 @@ export function FlowCanvas({
       }}
       aria-label={t("Arbeidsflate for automasjon", "Automation canvas")}
     >
+      {showBranches && (
+        <FlowBranchMenu
+          lang={lang}
+          close={() => setShowBranches(false)}
+          add={(kind, type) => {
+            setShowBranches(false);
+            setShowLibrary(false);
+            onAdd(kind, type);
+          }}
+        />
+      )}
+      {deleting && (
+        <SettingsDialog
+          title={t("Fjern kort?", "Remove card?")}
+          lang={lang}
+          phoneSafeArea
+          compact
+          presentation="flow-step"
+          onClose={() => setDeleting(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setDeleting(null)}>
+                {t("Avbryt", "Cancel")}
+              </button>
+              <button
+                type="button"
+                className="primary compact"
+                onClick={() => {
+                  cancelConnection();
+                  setCurrent(null);
+                  setPositions({});
+                  onRemove(deleting);
+                  setDeleting(null);
+                }}
+              >
+                <Trash2 size={16} />
+                {t("Fjern kort", "Remove card")}
+              </button>
+            </>
+          }
+        >
+          <strong>{nodeName(JSON.stringify(deleting))}</strong>
+          <p>
+            {t(
+              "Kortet og eventuelle steg inni det fjernes fra utkastet. Du kan angre før du lagrer.",
+              "The card and any steps inside it will be removed from the draft. You can undo this before saving.",
+            )}
+          </p>
+        </SettingsDialog>
+      )}
       {dragPreview && (
         <div
           className="canvas-new-card-preview"
@@ -502,10 +855,7 @@ export function FlowCanvas({
           <button
             type="button"
             aria-label={t("Lukk kortbibliotek", "Close card library")}
-            onClick={() => {
-              setShowLibrary(false);
-              addButton.current?.focus();
-            }}
+            onClick={closeLibrary}
           >
             <X size={17} />
           </button>
@@ -547,7 +897,9 @@ export function FlowCanvas({
                 );
               }}
               onCreate={(kind, row, point) => {
-                const r = plane.current?.getBoundingClientRect();
+                const r = (
+                  nodes.length ? plane : viewport
+                ).current?.getBoundingClientRect();
                 if (point && r)
                   move(
                     JSON.stringify([kind, (config[kind] || []).length]),
@@ -559,16 +911,39 @@ export function FlowCanvas({
             />
           ) : (
             <>
-              <input
-                className="canvas-library-search"
-                aria-label={t("Søk i byggesteiner", "Search building blocks")}
-                placeholder={t(
-                  "Søk etter lys, bevegelse …",
-                  "Search lights, motion …",
+              <div className="flow-search">
+                <Search size={17} aria-hidden="true" />
+                <input
+                  ref={searchField}
+                  className="canvas-library-search"
+                  aria-label={t("Søk i byggesteiner", "Search building blocks")}
+                  placeholder={t(
+                    "Søk etter lys, bevegelse …",
+                    "Search lights, motion …",
+                  )}
+                  value={librarySearch}
+                  onChange={(e) => setLibrarySearch(e.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    const first = libraryItems.find((item) => item.preset);
+                    if (first && librarySearch.trim() && canAdd)
+                      onAdd(first.k, first.preset);
+                  }}
+                />
+                {librarySearch && (
+                  <button
+                    type="button"
+                    aria-label={t("Tøm søk", "Clear search")}
+                    onClick={() => {
+                      setLibrarySearch("");
+                      searchField.current?.focus();
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
                 )}
-                value={librarySearch}
-                onChange={(e) => setLibrarySearch(e.target.value)}
-              />
+              </div>
               <div
                 className="canvas-library-filter"
                 role="group"
@@ -587,8 +962,8 @@ export function FlowCanvas({
                         : k === "triggers"
                           ? t("Når", "When")
                           : k === "conditions"
-                            ? t("Hvis", "If")
-                            : t("Gjør", "Do")}
+                            ? t("Og", "And")
+                            : t("Så", "Then")}
                     </button>
                   ),
                 )}
@@ -650,7 +1025,9 @@ export function FlowCanvas({
                       setDragPreview(null);
                       if (!d?.moved) return;
                       const bounds = viewport.current?.getBoundingClientRect(),
-                        canvas = plane.current?.getBoundingClientRect();
+                        canvas = (
+                          nodes.length ? plane : viewport
+                        ).current?.getBoundingClientRect();
                       if (
                         bounds &&
                         canvas &&
@@ -659,6 +1036,7 @@ export function FlowCanvas({
                         e.clientY >= bounds.top &&
                         e.clientY <= bounds.bottom
                       ) {
+                        if (stacked) setPhoneView("free");
                         move(
                           JSON.stringify([k, (config[k] || []).length]),
                           (e.clientX - canvas.left) / zoom,
@@ -685,7 +1063,13 @@ export function FlowCanvas({
                     }}
                   >
                     <Icon size={20} aria-hidden="true" />
-                    <span>{label}</span>
+                    <span>
+                      {label}
+                      {preset && librarySearch.trim() && hint && (
+                        <small>{hint}</small>
+                      )}
+                    </span>
+                    {!preset && <ChevronRight size={16} aria-hidden="true" />}
                   </button>
                 ))}
                 {!libraryItems.some((item) => item.preset) && (
@@ -724,30 +1108,60 @@ export function FlowCanvas({
             ref={addButton}
             aria-expanded={showLibrary}
             aria-controls={libraryId}
-            onClick={() => setShowLibrary((v) => !v)}
+            aria-label={t("Legg til kort", "Add card")}
+            onClick={() => (showLibrary ? closeLibrary() : openLibrary("all"))}
           >
             <Plus size={18} />
-            {t("Legg til kort", "Add card")}
+            <span>{t("Legg til kort", "Add card")}</span>
+            <span className="flow-short-label">{t("Kort", "Cards")}</span>
           </button>
         )}
-        <div className="canvas-legend">
-          <span>
-            <Zap size={15} />
-            {t("Når", "When")}
-          </span>
-          <span>
-            <Filter size={15} />
-            {t("Og", "And")}
-          </span>
-          <span>
-            <Play size={15} />
-            {t("Så", "Then")}
-          </span>
-        </div>
-        <div className="canvas-tools">
-          <button type="button" onClick={fitFlow}>
+        {!testMode && (
+          <div
+            className="canvas-legend"
+            role="group"
+            aria-label={t("Legg til etter type", "Add by type")}
+          >
+            {(["triggers", "conditions", "actions"] as const).map(
+              (key, index) => {
+                const Icon = [Zap, Filter, Play][index];
+                const label = [
+                  t("Når", "When"),
+                  t("Og", "And"),
+                  t("Så", "Then"),
+                ][index];
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    className={"library-" + key}
+                    onClick={() => openLibrary(key)}
+                    title={paletteLabel(key)}
+                    aria-pressed={
+                      showLibrary &&
+                      libraryTab === "presets" &&
+                      libraryKind === key
+                    }
+                    aria-label={t("Vis kort for ", "Show cards for ") + label}
+                  >
+                    <Icon size={16} />
+                    {label}
+                    <b>{config[key].length}</b>
+                  </button>
+                );
+              },
+            )}
+          </div>
+        )}
+        <div className="canvas-tools" hidden={!nodes.length && !testMode}>
+          <button
+            type="button"
+            title={t("Vis hele flyten", "Fit flow")}
+            aria-label={t("Vis hele flyten", "Fit flow")}
+            onClick={fitFlow}
+          >
             <Scan size={17} />
-            {t("Vis hele flyten", "Fit flow")}
+            <span>{t("Vis hele flyten", "Fit flow")}</span>
           </button>
           <button
             type="button"
@@ -776,16 +1190,19 @@ export function FlowCanvas({
           <button
             type="button"
             className="studio-arrange"
+            title={t("Rydd opp", "Arrange")}
+            aria-label={t("Rydd opp", "Arrange")}
             disabled={testMode}
             onClick={() => {
               setPositions({});
               zoomAnchor.current = null;
-              setZoom(1);
+              setCurrent(null);
+              setZoom(space.scale);
               viewport.current?.scrollTo({ top: 0, left: 0 });
             }}
           >
             <LocateFixed size={17} />
-            {t("Rydd opp", "Arrange")}
+            <span>{t("Rydd opp", "Arrange")}</span>
           </button>
           <div className="studio-options" ref={options}>
             <button
@@ -804,6 +1221,23 @@ export function FlowCanvas({
                 aria-label={t("Visningsvalg", "View options")}
               >
                 <strong>{t("Arbeidsflaten", "Canvas")}</strong>
+                {phone && (
+                  <button
+                    type="button"
+                    aria-pressed={stacked}
+                    aria-label={t("Loddrett flyt", "Vertical flow")}
+                    onClick={() => {
+                      const view = stacked ? "free" : "stack";
+                      setPhoneView(view);
+                      writePreference("smarti-flow-phone", view);
+                      setShowOptions(false);
+                    }}
+                  >
+                    <Rows3 size={17} />
+                    {t("Loddrett flyt", "Vertical flow")}
+                    <span>{stacked ? t("På", "On") : t("Av", "Off")}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-pressed={showGrid}
@@ -833,8 +1267,12 @@ export function FlowCanvas({
                   <select
                     aria-label={t("Farger", "Colors")}
                     value={palette}
-                    onChange={(e) => setPalette(e.target.value)}
+                    onChange={(e) => {
+                      setPalette(e.target.value);
+                      writePreference("smarti-flow-colors", e.target.value);
+                    }}
                   >
+                    <option value="rgb">{t("RGB-lys", "RGB glow")}</option>
                     <option value="vivid">{t("Tydelige", "Vivid")}</option>
                     <option value="calm">{t("Rolige", "Calm")}</option>
                   </select>
@@ -844,99 +1282,42 @@ export function FlowCanvas({
           </div>
         </div>
       </div>
-      <div className="canvas-connection-tools" hidden={!linkFrom}>
-        <Link2 size={18} />
-        <span>{t("Koble kort", "Connect cards")}</span>
-        <div role="group" aria-label={t("Koblingstype", "Connection type")}>
-          <button
-            type="button"
-            aria-pressed={connectionMode === "sequence"}
-            onClick={() => {
-              setShowLines(true);
-              setConnectionMode("sequence");
-              setLinkTarget(null);
-            }}
-          >
-            {t("Etter hverandre", "In sequence")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={connectionMode === "parallel"}
-            onClick={() => {
-              setShowLines(true);
-              setConnectionMode("parallel");
-              setLinkTarget(null);
-            }}
-          >
-            {t("Samtidig", "In parallel")}
-          </button>
-        </div>
-      </div>
-      <div
-        className={
-          "canvas-connection-status" +
-          (!linkFrom && !connectionMessage ? " is-idle" : "")
-        }
-        role="status"
-        aria-live="polite"
-      >
-        {pending ? (
-          <>
-            <strong>
-              {nodeName(linkFrom!)} → {nodeName(linkTarget!)}
-            </strong>
-            <span>{pending.message}</span>
-            {pending.ok && (
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  // Preserve each row's visual location when sequence indices change.
-                  const next = { ...config, ...pending.patch };
-                  const nextPositions: Record<
-                    string,
-                    { x: number; y: number }
-                  > = {};
-                  for (const n of canvasModel(next, lang).nodes) {
-                    const row = n.path ? readFlowPath(next, n.path) : null;
-                    const old = nodes.find((old) =>
-                      n.path
-                        ? old.path && readFlowPath(config, old.path) === row
-                        : !old.path,
-                    );
-                    if (old) nextPositions[n.id] = { x: old.x, y: old.y };
-                  }
-                  setPositions(nextPositions);
-                  onConnect(pending.patch);
-                  cancelConnection();
-                  setConnectionMessage(
-                    t(
-                      "Koblingen er endret. Lagre automasjonen for å ta den i bruk.",
-                      "Connection updated. Save the automation to apply it.",
-                    ),
-                  );
-                }}
-              >
-                {t("Bekreft kobling", "Confirm connection")}
-              </button>
-            )}
-          </>
-        ) : (
-          <span>
-            {connectionMessage ||
-              t(
-                "Dra fra prikken til høyre til + på et annet kort. Du kan også trykke på de to punktene. Esc avbryter.",
-                "Drag from the dot on the right to + on another card, or select the two ports. Esc cancels.",
-              )}
-          </span>
-        )}
-        {
-          <button type="button" disabled={!linkFrom} onClick={cancelConnection}>
-            <X size={16} />
-            {t("Avbryt kobling", "Cancel connection")}
-          </button>
-        }
-      </div>
+      <FlowConnectBar
+        lang={lang}
+        nodes={graph.nodes}
+        from={linkFrom}
+        target={linkTarget}
+        modes={linkFrom ? modesFor(linkFrom) : []}
+        mode={connectionMode}
+        pending={pending}
+        message={connectionMessage}
+        targets={connectableIds}
+        title={(id) => {
+          const card = presentations.get(id);
+          if (!card) return nodeName(id);
+          if (card.preview.length) {
+            if (card.row?.alias) return card.row.alias;
+            if (card.row?.if) return t("Hvis ", "If ") + card.preview[0].title;
+            return card.summary.title + " · " + card.preview.length;
+          }
+          return compactStep(card.row, card.summary);
+        }}
+        onFrom={beginConnection}
+        onTarget={selectTarget}
+        onMode={(mode) => {
+          setConnectionMode(mode);
+          // Keep both endpoints when comparing valid choices.
+          if (
+            linkFrom &&
+            linkTarget &&
+            !planConnection(config, linkFrom, linkTarget, mode, lang, graph).ok
+          )
+            setLinkTarget(null);
+          setConnectionMessage("");
+        }}
+        onConfirm={confirmConnection}
+        onCancel={cancelConnection}
+      />
       <div
         className={
           "canvas-viewport" +
@@ -944,7 +1325,54 @@ export function FlowCanvas({
           (dragPreview ? " is-drop-target" : "")
         }
         ref={viewport}
+        onTouchStart={(event) => {
+          if (!nodes.length || event.touches.length !== 2) return;
+          pan.current = null;
+          drag.current = null;
+          if (wireDrag.current) cancelConnection();
+          const a = event.touches[0],
+            b = event.touches[1];
+          const el = event.currentTarget;
+          const bounds = el.getBoundingClientRect();
+          pinch.current = {
+            distance: Math.max(
+              1,
+              Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+            ),
+            scale: zoom,
+            x:
+              (el.scrollLeft + (a.clientX + b.clientX) / 2 - bounds.left) /
+              zoom,
+            y: (el.scrollTop + (a.clientY + b.clientY) / 2 - bounds.top) / zoom,
+          };
+        }}
+        onTouchMove={(event) => {
+          const start = pinch.current;
+          if (!start || event.touches.length !== 2) return;
+          const a = event.touches[0],
+            b = event.touches[1];
+          const ratio =
+            Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) /
+            start.distance;
+          const next = clampZoom(start.scale * ratio);
+          if (next === zoom) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          zoomAnchor.current = {
+            x: start.x,
+            y: start.y,
+            left: (a.clientX + b.clientX) / 2 - bounds.left,
+            top: (a.clientY + b.clientY) / 2 - bounds.top,
+          };
+          setZoom(next);
+        }}
+        onTouchEnd={() => {
+          pinch.current = null;
+        }}
+        onTouchCancel={() => {
+          pinch.current = null;
+        }}
         onPointerDown={(e) => {
+          if (stacked && e.pointerType === "touch") return;
           if (
             e.button !== 0 ||
             (e.target as HTMLElement).closest(
@@ -979,29 +1407,14 @@ export function FlowCanvas({
         tabIndex={0}
         aria-label={t("Rullbar flyt", "Scrollable flow")}
       >
-        {!nodes.length && (
-          <div className="studio-empty">
-            <span>
-              <Zap size={25} />
-            </span>
-            <h3>{t("Hva skal starte flyten?", "What starts this flow?")}</h3>
-            <p>
-              {t(
-                "Begynn med en hendelse. Legg til krav og handlinger når du trenger dem.",
-                "Start with an event. Add conditions and actions as you need them.",
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={() => onAdd("triggers")}
-              disabled={!canAdd}
-            >
-              <Plus size={18} />
-              {t("Legg til hendelse", "Add event")}
-            </button>
-          </div>
+        {!nodes.length && !testMode && (
+          <FlowStart lang={lang} disabled={!canAdd} onAdd={onAdd} />
         )}
-        <div style={{ width: width * zoom, height: height * zoom }}>
+        <div
+          hidden={!nodes.length}
+          className="canvas-scale"
+          style={{ width: width * zoom, height: height * zoom }}
+        >
           <div
             ref={plane}
             className="canvas-plane"
@@ -1017,21 +1430,27 @@ export function FlowCanvas({
                 <defs>
                   <marker
                     id="flow-tip"
-                    markerWidth="7"
-                    markerHeight="7"
-                    refX="6"
-                    refY="3.5"
+                    markerWidth="4"
+                    markerHeight="4"
+                    refX="3.75"
+                    refY="2"
                     orient="auto"
                   >
-                    <path d="M0,0 L7,3.5 L0,7" fill="context-stroke" />
+                    <path d="M0,0 L4,2 L0,4 Z" fill="var(--muted)" />
                   </marker>
                 </defs>
-                {routes.map(({ edge: e, points, path, midpoint, kind }) => {
+                {drawnRoutes.map((route) => {
+                  const { edge: e, points, path, midpoint, kind } = route;
                   if (!points.length) return null;
                   return (
                     <g
                       key={`${e.from}-${e.to}`}
                       className={`canvas-route from-${kind}`}
+                      data-current={
+                        (!testMode &&
+                          (e.from === current || e.to === current)) ||
+                        undefined
+                      }
                       data-sim-status={
                         testMode
                           ? simulation.frame.visited.has(e.to) &&
@@ -1048,6 +1467,14 @@ export function FlowCanvas({
                       }
                     >
                       <path className="canvas-wire-halo" d={path} fill="none" />
+                      {palette === "rgb" && (
+                        <path
+                          className="canvas-wire-glow"
+                          d={path}
+                          fill="none"
+                          stroke="currentColor"
+                        />
+                      )}
                       <path
                         className="canvas-wire-line"
                         d={path}
@@ -1056,19 +1483,30 @@ export function FlowCanvas({
                         strokeWidth="2"
                         markerEnd="url(#flow-tip)"
                       />
-                      <text x={midpoint.x + 8} y={midpoint.y - 10}>
-                        {e.label}
-                      </text>
+                      {(!("label" in route) || route.label) && (
+                        <text
+                          textAnchor={stacked ? "end" : "middle"}
+                          x={midpoint.x}
+                          y={midpoint.y + (stacked ? 4 : -11)}
+                        >
+                          {e.label}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
               </svg>
             )}
-            {linkFrom &&
-              linkPoint &&
+            {linkPoint &&
               (() => {
-                const source = nodes.find((n) => n.id === linkFrom);
+                const source = nodes.find((n) => n.id === linkPoint.from);
                 if (!source) return null;
+                const outlet = stacked
+                  ? phoneOutlet(
+                      source,
+                      manyStarts && source.kind === "triggers",
+                    )
+                  : { x: source.x + 260, y: source.y + 65 };
                 return (
                   <svg
                     className="canvas-wire-preview"
@@ -1077,13 +1515,19 @@ export function FlowCanvas({
                     aria-hidden="true"
                   >
                     <path
-                      d={`M${source.x + 260} ${source.y + 65} C${source.x + 340} ${source.y + 65},${linkPoint.x - 80} ${linkPoint.y},${linkPoint.x} ${linkPoint.y}`}
+                      d={
+                        stacked
+                          ? `M ${outlet.x} ${outlet.y} C ${outlet.x} ${outlet.y + 55}, ${linkPoint.x} ${linkPoint.y - 55}, ${linkPoint.x} ${linkPoint.y}`
+                          : `M${outlet.x} ${outlet.y} C${outlet.x + 80} ${outlet.y},${linkPoint.x - 80} ${linkPoint.y},${linkPoint.x} ${linkPoint.y}`
+                      }
                     />
                   </svg>
                 );
               })()}
             {nodes.map((n) => {
-              const { row, summary, branches } = presentations.get(n.id)!;
+              const { row, summary, branches, preview } = presentations.get(
+                n.id,
+              )!;
               return (
                 <article
                   className={
@@ -1093,6 +1537,7 @@ export function FlowCanvas({
                     (connectableIds.has(n.id) ? " is-connectable" : "")
                   }
                   data-node-id={n.id}
+                  data-current={(!testMode && n.id === current) || undefined}
                   data-sim-status={
                     testMode
                       ? simulation.frame.nodes[n.id] || "pending"
@@ -1111,10 +1556,11 @@ export function FlowCanvas({
                   style={{
                     left: 0,
                     top: 0,
+                    width: n.width,
                     transform: `translate(${n.x}px, ${n.y}px)`,
                   }}
                   onPointerDown={(e) => {
-                    if (testMode) return;
+                    if (testMode || stacked || linkFrom) return;
                     if (
                       e.button !== 0 ||
                       (e.target as HTMLElement).closest(
@@ -1169,7 +1615,7 @@ export function FlowCanvas({
                     drag.current = null;
                   }}
                   onClickCapture={(e) => {
-                    if (suppressClick.current) {
+                    if (!stacked && suppressClick.current) {
                       e.preventDefault();
                       e.stopPropagation();
                       suppressClick.current = false;
@@ -1179,12 +1625,21 @@ export function FlowCanvas({
                   <button
                     type="button"
                     className="canvas-drag"
+                    disabled={stacked && testMode}
+                    onClick={
+                      stacked && n.path
+                        ? () =>
+                            linkFrom ? selectTarget(n.id) : selectCard(n.path!)
+                        : undefined
+                    }
                     aria-label={
-                      t("Flytt kort: ", "Move card: ") +
+                      (stacked
+                        ? t("Rediger kort: ", "Edit card: ")
+                        : t("Flytt kort: ", "Move card: ")) +
                       (row?.alias || summary.title)
                     }
                     onKeyDown={(e) => {
-                      if (testMode) return;
+                      if (testMode || stacked) return;
                       const delta: { [k: string]: [number, number] } = {
                         ArrowLeft: [-20, 0],
                         ArrowRight: [20, 0],
@@ -1201,7 +1656,13 @@ export function FlowCanvas({
                       }
                     }}
                   >
-                    <GripHorizontal size={18} />
+                    {n.kind === "triggers" ? (
+                      <Zap size={15} />
+                    ) : n.kind === "conditions" ? (
+                      <Filter size={15} />
+                    ) : (
+                      <Play size={15} />
+                    )}
                     <span>
                       {n.kind === "triggers"
                         ? t("NÅR", "WHEN")
@@ -1210,13 +1671,24 @@ export function FlowCanvas({
                           : n.kind === "actions"
                             ? t("SÅ", "THEN")
                             : t("START", "START")}
+                      {n.path &&
+                        config[n.kind]?.length > 1 &&
+                        " " + (Number(n.path[1]) + 1)}
                     </span>
+                    {!stacked && (
+                      <GripHorizontal className="flow-grip" size={17} />
+                    )}
                   </button>
                   {testMode && (
                     <span className="canvas-test-badge">
                       {simulationStatus(simulation.frame.nodes[n.id], lang)}
                     </span>
                   )}
+                  {stacked &&
+                    n.kind === "triggers" &&
+                    Number(n.path?.[1]) > 0 && (
+                      <span className="flow-or">{t("eller", "or")}</span>
+                    )}
                   <CanvasCardContent
                     path={n.path}
                     kind={n.kind}
@@ -1224,8 +1696,10 @@ export function FlowCanvas({
                     home={home}
                     summary={summary}
                     branches={branches.length}
+                    preview={preview}
+                    steps={testMode ? simulation.frame.steps : undefined}
                     lang={lang}
-                    onSelect={selectCard}
+                    onSelect={linkFrom ? () => selectTarget(n.id) : selectCard}
                   />
                   {n.path && !testMode && (
                     <button
@@ -1235,19 +1709,7 @@ export function FlowCanvas({
                         t("Fjern kort: ", "Remove card: ") +
                         (row?.alias || summary.title)
                       }
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            t(
-                              "Fjerne dette kortet fra automasjonen? Endringen tas i bruk når du lagrer.",
-                              "Remove this card from the automation? The change takes effect when you save.",
-                            ),
-                          )
-                        ) {
-                          setPositions({});
-                          onRemove(n.path!);
-                        }
-                      }}
+                      onClick={() => setDeleting(n.path)}
                     >
                       <Trash2 size={16} />
                     </button>
@@ -1272,6 +1734,10 @@ export function FlowCanvas({
                       <button
                         type="button"
                         className="canvas-port out"
+                        data-shared={
+                          (stacked && n.kind === "triggers" && manyStarts) ||
+                          undefined
+                        }
                         disabled={testMode}
                         aria-label={
                           t("Start kobling fra: ", "Connect from: ") +
@@ -1289,9 +1755,8 @@ export function FlowCanvas({
                             y: e.clientY,
                             moved: false,
                           };
-                          setLinkFrom(n.id);
-                          setLinkTarget(null);
-                          setConnectionMessage("");
+                          // Keep the canvas in place until a port gesture has ended.
+                          // Opening the toolbar here would shift the drop target.
                         }}
                         onPointerMove={(e) => {
                           const d = wireDrag.current;
@@ -1304,6 +1769,7 @@ export function FlowCanvas({
                           d.moved = true;
                           const rect = plane.current!.getBoundingClientRect();
                           setLinkPoint({
+                            from: n.id,
                             x: (e.clientX - rect.left) / zoom,
                             y: (e.clientY - rect.top) / zoom,
                           });
@@ -1317,12 +1783,12 @@ export function FlowCanvas({
                               .elementFromPoint(e.clientX, e.clientY)
                               ?.closest("[data-input-node]")
                               ?.getAttribute("data-input-node");
-                            if (target) selectTarget(target);
-                            else
+                            beginConnection(n.id, target ?? undefined);
+                            if (!target)
                               setConnectionMessage(
                                 t(
-                                  "Slipp på + på kortet du vil koble til, eller trykk på inngangen.",
-                                  "Drop on the target card's +, or select its input.",
+                                  "Velg et målkort i listen eller trykk på pluss på kortet.",
+                                  "Pick a target from the list or tap its plus sign.",
                                 ),
                               );
                           }
@@ -1339,9 +1805,7 @@ export function FlowCanvas({
                             ignorePortClick.current = false;
                             return;
                           }
-                          setLinkFrom(n.id);
-                          setLinkTarget(null);
-                          setConnectionMessage("");
+                          beginConnection(n.id);
                         }}
                       >
                         <span />
@@ -1363,50 +1827,126 @@ export function FlowCanvas({
         </p>
       )}
       <footer className="studio-footer">
-        <span>
-          {nodes.length} {t("kort", "cards")} <i />{" "}
-          {testMode
-            ? t(
-                "Velg et kort for å se teststeget",
-                "Select a card to inspect its test step",
-              )
-            : t(
-                "Dra for å flytte · trykk for å redigere",
-                "Drag to move · select to edit",
+        {!testMode && !!nodes.length && (
+          <FlowNavigator
+            nodes={graph.nodes}
+            current={current}
+            jump={jump}
+            lang={lang}
+            title={(node) => presentations.get(node.id)?.summary.title || ""}
+          />
+        )}
+        {testMode ? (
+          <span>
+            {t(
+              "Velg et kort for å se teststeget",
+              "Select a card to inspect its test step",
+            )}
+          </span>
+        ) : !config.triggers.length && nodes.length > 0 ? (
+          <button
+            type="button"
+            className="flow-next"
+            onClick={() => openLibrary("triggers")}
+          >
+            <Plus size={16} />
+            {t("Velg en hendelse", "Choose an event")}
+          </button>
+        ) : !config.actions.length && nodes.length > 0 ? (
+          <button
+            type="button"
+            className="flow-next"
+            onClick={() => openLibrary("actions")}
+          >
+            <Plus size={16} />
+            {t("Velg en handling", "Choose an action")}
+          </button>
+        ) : (
+          nodes.length > 0 && (
+            <span className="flow-tip">
+              {t(
+                "Trykk for å redigere · dra for å flytte",
+                "Select to edit · drag to move",
               )}
-        </span>
+            </span>
+          )
+        )}
+        {!testMode &&
+          !linkFrom &&
+          config.actions.length > 0 &&
+          nodes.length > 2 && (
+            <button
+              type="button"
+              className="flow-connect-start"
+              aria-label={t("Koble kort", "Connect cards")}
+              onClick={() =>
+                beginConnection(
+                  current && presentations.has(current)
+                    ? current
+                    : (nodes.find((n) => n.kind === "conditions") || nodes[0])
+                        .id,
+                )
+              }
+            >
+              <Link2 size={17} />
+              {t("Koble", "Connect")}
+            </button>
+          )}
+        {!testMode && !linkFrom && !!config.triggers.length && (
+          <button
+            type="button"
+            className="flow-connect-start flow-add-branch"
+            aria-label={t("Legg til forgrening", "Add branch")}
+            disabled={!canAdd}
+            onClick={() => {
+              setShowBranches(true);
+              setShowOptions(false);
+            }}
+          >
+            <GitBranch size={16} />
+            {t("Grener", "Branches")}
+          </button>
+        )}
         <details className="studio-help" hidden={testMode}>
-          <summary>
+          <summary aria-label={t("Slik bruker du lerretet", "Canvas help")}>
             <HelpCircle size={15} />
-            {t("Slik bruker du lerretet", "Canvas help")}
+            <span>{t("Slik bruker du lerretet", "Canvas help")}</span>
           </summary>
           <div>
             <strong>{t("Bygg med kort", "Build with cards")}</strong>
             <p>
               {t(
-                "Legg til kort fra byggesteiner eller enheter. Dra mellom punktene for å foreslå en kobling, og bekreft endringen. Krav og forgreninger tilpasses i kortet.",
-                "Add cards from building blocks or devices. Drag between ports to propose a connection, then confirm the change. Edit conditions and branches inside the card.",
+                "Plasseringer er midlertidige. Lagre for å ta i bruk stegene. Angre og Gjør om gjelder endringer i steg.",
+                "Positions are temporary. Save to apply the steps. Undo and Redo apply to step edits.",
               )}
             </p>
             <p>
               {t(
-                "Flytt arbeidsflaten ved å dra i et tomt område. Bruk + og − for zoom, eller Vis hele flyten for å finne tilbake. Esc avbryter en kobling.",
-                "Drag empty space to pan. Use + and − to zoom, or Fit flow to find your cards. Esc cancels a connection.",
+                "Velg Grener for å legge til et nytt valg eller flere samtidige handlinger. Velg Koble for å sette sammen kort du allerede har. Du kan også dra fra prikken til pluss på et annet kort.",
+                "Use Branches to add choices or parallel paths. Connect combines existing cards. You can also drag from the dot to another card’s plus sign.",
               )}
+            </p>
+            <p>
+              {stacked
+                ? t(
+                    "Sveip opp og ned gjennom flyten. Slå av Loddrett flyt i Visningsvalg for å plassere kort fritt.",
+                    "Swipe up and down through the flow. Turn off Vertical flow in View options to position cards freely.",
+                  )
+                : t(
+                    "Flytt arbeidsflaten ved å dra i et tomt område. Bruk + og − for zoom, eller Vis hele flyten for å finne tilbake. Esc avbryter en kobling.",
+                    "Drag empty space to pan. Use + and − to zoom, or Fit flow to find your cards. Esc cancels a connection.",
+                  )}
             </p>
           </div>
         </details>
-        <small>
-          {testMode
-            ? t(
-                "Testverdier og kjørelogg er midlertidige og blir ikke lagret.",
-                "Test values and trace are temporary and are not saved.",
-              )
-            : t(
-                "Plasseringer er midlertidige. Lagre for å ta i bruk endringer i stegene.",
-                "Positions are temporary. Save to apply changes to the steps.",
-              )}
-        </small>
+        {testMode && (
+          <small>
+            {t(
+              "Testverdier og kjørelogg er midlertidige og blir ikke lagret.",
+              "Test values and trace are temporary and are not saved.",
+            )}
+          </small>
+        )}
       </footer>
     </section>
   );
@@ -1419,6 +1959,8 @@ const CanvasCardContent = memo(function CanvasCardContent({
   home,
   summary,
   branches,
+  preview,
+  steps,
   lang,
   onSelect,
 }: {
@@ -1428,10 +1970,16 @@ const CanvasCardContent = memo(function CanvasCardContent({
   home: Home;
   summary: { title: string; detail: string };
   branches: number;
+  preview: ReturnType<typeof branchPreview>;
+  steps?: Record<string, SimStatus>;
   lang: string;
   onSelect: (path: FlowPath) => void;
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
+  const rgb =
+    (row?.action ?? row?.service) === "light.turn_on"
+      ? rgbToHex((row.data ?? row.data_template)?.rgb_color)
+      : null;
   return (
     <button
       type="button"
@@ -1440,6 +1988,13 @@ const CanvasCardContent = memo(function CanvasCardContent({
       onClick={() => path && onSelect(path)}
     >
       <span className="canvas-card-icon">
+        {rgb && (
+          <i
+            className="flow-color-sample"
+            style={{ color: rgb }}
+            aria-hidden="true"
+          />
+        )}
         <FlowArtwork
           row={row}
           kind={kind === "gate" ? "triggers" : kind}
@@ -1448,8 +2003,39 @@ const CanvasCardContent = memo(function CanvasCardContent({
         />
       </span>
       <strong>{summary.title}</strong>
-      <span>{summary.detail}</span>
-      {branches > 0 && (
+      {preview.length === 0 && (
+        <span>{summary.detail.replace(/(\d) %/g, "$1\u00a0%")}</span>
+      )}
+      {preview.length > 0 && (
+        <span className="flow-lanes">
+          {preview.slice(0, 4).map((lane, i) => {
+            const status = steps
+              ? lane.paths
+                  .map((path) => steps[path])
+                  .filter(Boolean)
+                  .at(-1)
+              : undefined;
+            return (
+              <span
+                key={i}
+                className="flow-lane-summary"
+                data-lane={lane.color}
+                data-status={status}
+              >
+                <b>{lane.label}</b>
+                <span>{lane.title}</span>
+                {status && <em>{simulationStatus(status, lang)}</em>}
+              </span>
+            );
+          })}
+          {preview.length > 4 && (
+            <b>
+              +{preview.length - 4} {t("til", "more")}
+            </b>
+          )}
+        </span>
+      )}
+      {branches > 0 && !preview.length && (
         <small>
           <GitBranch size={14} />
           {t("Åpne delflyt", "Open subflow")} · {branches} {t("deler", "parts")}

@@ -19,6 +19,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
+import { FlowLightColor } from "./FlowLightColor";
 import { EntityPicker } from "./EntityPicker";
 import { entityState } from "./entityWords";
 import {
@@ -52,16 +53,18 @@ function Section({
   icon: Icon = Settings2,
   children,
 }: {
-  title: string;
+  title?: string;
   icon?: typeof Settings2;
   children: ReactNode;
 }) {
   return (
     <section className="flow-form-section">
-      <h3>
-        <Icon size={18} />
-        {title}
-      </h3>
+      {title && (
+        <h3>
+          <Icon size={18} />
+          {title}
+        </h3>
+      )}
       {children}
     </section>
   );
@@ -247,7 +250,6 @@ function Entities({
   required?: boolean;
   report: Report;
 }) {
-  const [adding, setAdding] = useState(false);
   const id = useId(),
     valid = flowSelectionValid(value, required);
   useEffect(() => {
@@ -284,7 +286,23 @@ function Entities({
     );
   return (
     <div className="flow-form-entities">
-      <span className="flow-field-caption">{label}</span>
+      <div className="flow-target-heading">
+        <span className="flow-field-caption">{label}</span>
+        {multiple &&
+          values.length > 0 &&
+          values.every(Boolean) &&
+          choices.some((c) => !values.includes(c.entity_id)) && (
+            <EntityPicker
+              value=""
+              onChange={(next) => onChange([...values, next])}
+              choices={choices.filter((c) => !values.includes(c.entity_id))}
+              home={home}
+              lang={lang}
+              label={t("Legg til en enhet til", "Add another device")}
+              addLabel={t("Legg til", "Add")}
+            />
+          )}
+      </div>
       {!valid && (
         <small className="flow-form-problem" role="alert">
           {t(
@@ -323,36 +341,18 @@ function Entities({
           )}
         </div>
       ))}
-      {!values.length || adding ? (
+      {!values.length && (
         <EntityPicker
           value=""
-          onChange={(next) => {
-            onChange(
-              values.length
-                ? [...values, next]
-                : Array.isArray(value)
-                  ? [next]
-                  : next,
-            );
-            setAdding(false);
-          }}
-          choices={choices.filter((c) => !values.includes(c.entity_id))}
+          onChange={(next) => onChange(Array.isArray(value) ? [next] : next)}
+          choices={choices}
           home={home}
           lang={lang}
           label={pickerLabel ?? t("Velg enhet", "Choose device")}
           placeholder={pickerLabel}
           emptyTitle={emptyTitle}
         />
-      ) : multiple && values.every(Boolean) ? (
-        <button
-          type="button"
-          className="flow-add-inline"
-          onClick={() => setAdding(true)}
-        >
-          <Plus size={16} />
-          {t("Legg til en enhet til", "Add another device")}
-        </button>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -447,6 +447,7 @@ export function FlowInspector({
   onAdvanced,
   kind,
   onValidityChange,
+  branchEditor,
 }: {
   row: any;
   home: Home;
@@ -455,6 +456,7 @@ export function FlowInspector({
   onAdvanced: () => void;
   kind?: "triggers" | "conditions" | "actions";
   onValidityChange?: (valid: boolean) => void;
+  branchEditor?: ReactNode;
 }) {
   const t: Translate = (nb, en) => (lang === "en" ? en : nb);
   const scope = flowEntityScope(row);
@@ -471,9 +473,17 @@ export function FlowInspector({
   const [removeChoice, setRemoveChoice] = useState<number | null>(null);
   const problem = flowInspectorProblem(row);
   useEffect(() => {
-    report("structure", !problem);
+    report(
+      "structure",
+      !problem &&
+        !(
+          row?.condition === "trigger" &&
+          Array.isArray(row.id) &&
+          !row.id.length
+        ),
+    );
     return () => report("structure", true);
-  }, [problem, report]);
+  }, [problem, row?.condition, row?.id, report]);
   const patch = (value: any) => onChange({ ...row, ...value });
   const set = (path: Path, value: any) =>
     onChange(updateFlowValue(row, path, value));
@@ -507,6 +517,60 @@ export function FlowInspector({
       {...options}
     />
   );
+  // Keep the precise field (including template and validation behaviour)
+  // even where the device also supports a touch-friendly level control.
+  const level = (
+    path: Path,
+    label: string,
+    max: number,
+    step = 1,
+    clear?: string,
+  ) => {
+    const value = readFlowPath(row, path);
+    const input = field(path, label, {
+      number: true,
+      minimum: 0,
+      maximum: max,
+    });
+    const adjustable =
+      (typeof value === "number" ||
+        (typeof value === "string" && value.trim() !== "")) &&
+      Number(value) >= 0 &&
+      Number(value) <= max;
+    return (
+      <div className="flow-level" data-adjustable={adjustable || undefined}>
+        {input}
+        {adjustable && (
+          <input
+            type="range"
+            aria-label={t("Juster ", "Adjust ") + label.toLocaleLowerCase()}
+            min={0}
+            max={max}
+            step={step}
+            value={Number(value)}
+            onChange={(e) =>
+              set(
+                path,
+                typeof value === "string"
+                  ? e.target.value
+                  : e.target.valueAsNumber,
+              )
+            }
+          />
+        )}
+        {clear && (
+          <button
+            type="button"
+            className="flow-icon-button"
+            aria-label={clear}
+            onClick={() => remove(path)}
+          >
+            <Trash2 size={16} />
+          </button>
+        )}
+      </div>
+    );
+  };
   const optional = (
     path: Path,
     label: string,
@@ -754,43 +818,13 @@ export function FlowInspector({
                 )}
         </p>
       )}
-      {structureSummary(row, lang)?.detail && (
+      {branchEditor}
+      {!branchEditor && structureSummary(row, lang)?.detail && (
         <div className="flow-form-explanation">
           <Info size={19} />
           <p>{structureSummary(row, lang)?.detail}</p>
         </div>
       )}
-      <Section title={t("Om dette steget", "About this step")}>
-        {field(["alias"], t("Navn på steget", "Step name"), {
-          hint: t(
-            "Gi det gjerne et navn som forklarer hensikten.",
-            "Give it a name that explains what it does.",
-          ),
-        })}
-        {row.enabled === undefined || typeof row.enabled === "boolean" ? (
-          <label className="flow-enabled">
-            <input
-              type="checkbox"
-              checked={row.enabled !== false}
-              onChange={(e) => patch({ enabled: e.target.checked })}
-            />
-            <span>{t("Steget er aktivt", "Step is enabled")}</span>
-          </label>
-        ) : (
-          field(
-            ["enabled"],
-            t("Når steget skal være aktivt", "When this step is enabled"),
-            {
-              multiline: true,
-              hint: t(
-                "Aktivering styres av dette uttrykket.",
-                "This expression controls whether the step is enabled.",
-              ),
-            },
-          )
-        )}
-      </Section>
-
       {["state", "numeric_state"].includes(type) && (
         <Section
           title={t("Hva skal vi følge med på?", "What should we watch?")}
@@ -1119,8 +1153,8 @@ export function FlowInspector({
       )}
 
       {typeof action === "string" && (
-        <Section title={t("Hva skal skje?", "What should happen?")}>
-          {!isMobileNotification && (
+        <Section>
+          {row.alias && !canSwitchPowerAction && !isMobileNotification && (
             <div className="flow-service-name">
               <Check size={17} />
               <span>{actionName}</span>
@@ -1251,62 +1285,79 @@ export function FlowInspector({
             <>
               {action === "light.turn_on" && (
                 <>
-                  {has(data, "brightness")
-                    ? field(
-                        [dataKey, "brightness"],
-                        t("Lysstyrke (0–255)", "Brightness (0–255)"),
-                        { number: true, minimum: 0, maximum: 255 },
-                      )
-                    : optional(
-                        [dataKey, "brightness_pct"],
-                        t("Velg lysstyrke", "Set brightness"),
-                        80,
-                        field(
-                          [dataKey, "brightness_pct"],
-                          t("Lysstyrke (%)", "Brightness (%)"),
-                          { number: true, minimum: 0, maximum: 100 },
-                        ),
-                      )}
-                  {has(data, "color_temp") ? (
-                    field(
-                      [dataKey, "color_temp"],
-                      t(
-                        "Fargetemperatur (mired)",
-                        "Colour temperature (mired)",
-                      ),
-                      { number: true, minimum: 1 },
+                  {has(data, "brightness") ? (
+                    level(
+                      [dataKey, "brightness"],
+                      t("Lysstyrke (0–255)", "Brightness (0–255)"),
+                      255,
                     )
-                  ) : [
-                      "rgb_color",
-                      "rgbw_color",
-                      "rgbww_color",
-                      "xy_color",
-                      "hs_color",
-                      "color_name",
-                      "white",
-                    ].some((k) => has(data, k)) &&
-                    !has(data, "color_temp_kelvin") ? (
-                    <p className="flow-form-hint">
-                      {t(
-                        "Valgt lysfarge beholdes. Fargen kan redigeres under tekniske detaljer.",
-                        "The selected light colour is retained. Edit it under technical details.",
-                      )}
-                    </p>
+                  ) : has(data, "brightness_pct") ? (
+                    level(
+                      [dataKey, "brightness_pct"],
+                      t("Lysstyrke (%)", "Brightness (%)"),
+                      100,
+                      1,
+                      t("Fjern lysstyrke", "Remove brightness"),
+                    )
                   ) : (
-                    optional(
-                      [dataKey, "color_temp_kelvin"],
-                      t("Velg fargetemperatur", "Set colour temperature"),
-                      2700,
+                    <div className="flow-optional-field">
+                      <button
+                        type="button"
+                        className="flow-add-inline"
+                        onClick={() => set([dataKey, "brightness_pct"], 80)}
+                      >
+                        <Plus size={16} />
+                        {t("Velg lysstyrke", "Set brightness")}
+                      </button>
+                    </div>
+                  )}
+                  <FlowLightColor
+                    home={home}
+                    row={row}
+                    lang={lang}
+                    onChange={onChange}
+                  >
+                    {has(data, "color_temp") ? (
                       field(
-                        [dataKey, "color_temp_kelvin"],
+                        [dataKey, "color_temp"],
                         t(
-                          "Fargetemperatur (kelvin)",
-                          "Colour temperature (kelvin)",
+                          "Fargetemperatur (mired)",
+                          "Colour temperature (mired)",
                         ),
                         { number: true, minimum: 1 },
-                      ),
-                    )
-                  )}
+                      )
+                    ) : [
+                        "rgb_color",
+                        "rgbw_color",
+                        "rgbww_color",
+                        "xy_color",
+                        "hs_color",
+                        "color_name",
+                        "white",
+                      ].some((k) => has(data, k)) &&
+                      !has(data, "color_temp_kelvin") ? (
+                      <p className="flow-form-hint">
+                        {t(
+                          "Valgt lysfarge beholdes. Fargen kan redigeres under tekniske detaljer.",
+                          "The selected light colour is retained. Edit it under technical details.",
+                        )}
+                      </p>
+                    ) : (
+                      optional(
+                        [dataKey, "color_temp_kelvin"],
+                        t("Velg fargetemperatur", "Set colour temperature"),
+                        2700,
+                        field(
+                          [dataKey, "color_temp_kelvin"],
+                          t(
+                            "Fargetemperatur (kelvin)",
+                            "Colour temperature (kelvin)",
+                          ),
+                          { number: true, minimum: 1 },
+                        ),
+                      )
+                    )}
+                  </FlowLightColor>
                   {optional(
                     [dataKey, "transition"],
                     t("Myk overgang", "Smooth transition"),
@@ -1358,16 +1409,17 @@ export function FlowInspector({
                   },
                 )}
               {action === "cover.set_cover_position" &&
-                field(
+                level(
                   [dataKey, "position"],
                   t("Åpning (%)", "Open position (%)"),
-                  { number: true, minimum: 0, maximum: 100 },
+                  100,
                 )}
               {action === "media_player.volume_set" &&
-                field(
+                level(
                   [dataKey, "volume_level"],
                   t("Lydnivå (0–1)", "Volume (0–1)"),
-                  { number: true, minimum: 0, maximum: 1 },
+                  1,
+                  0.01,
                 )}
               {(action.startsWith("notify.") ||
                 action === "persistent_notification.create") && (
@@ -1552,7 +1604,7 @@ export function FlowInspector({
           </p>
         </Section>
       )}
-      {Array.isArray(row.choose) && (
+      {!branchEditor && Array.isArray(row.choose) && (
         <Section
           title={t(
             "Veier automasjonen kan ta",
@@ -1655,7 +1707,7 @@ export function FlowInspector({
           </p>
         </Section>
       )}
-      {has(row, "if") && (
+      {!branchEditor && has(row, "if") && (
         <Section title={t("Hvis / ellers", "If / otherwise")} icon={GitBranch}>
           {initBranch(["then"], t("Legg til «ja»-veien", "Add the yes path"))}
           {initBranch(["else"], t("Legg til «nei»-veien", "Add the no path"))}
@@ -1707,6 +1759,37 @@ export function FlowInspector({
           })}
         </Section>
       )}
+      <Section title={t("Om dette steget", "About this step")}>
+        {field(["alias"], t("Navn på steget", "Step name"), {
+          hint: t(
+            "Gi det gjerne et navn som forklarer hensikten.",
+            "Give it a name that explains what it does.",
+          ),
+        })}
+        {row.enabled === undefined || typeof row.enabled === "boolean" ? (
+          <label className="flow-enabled">
+            <input
+              type="checkbox"
+              checked={row.enabled !== false}
+              onChange={(e) => patch({ enabled: e.target.checked })}
+            />
+            <span>{t("Steget er aktivt", "Step is enabled")}</span>
+          </label>
+        ) : (
+          field(
+            ["enabled"],
+            t("Når steget skal være aktivt", "When this step is enabled"),
+            {
+              multiline: true,
+              hint: t(
+                "Aktivering styres av dette uttrykket.",
+                "This expression controls whether the step is enabled.",
+              ),
+            },
+          )
+        )}
+      </Section>
+
       <details className="flow-technical-details">
         <summary>
           <Braces size={17} />

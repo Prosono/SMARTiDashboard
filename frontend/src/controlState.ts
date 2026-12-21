@@ -1,4 +1,5 @@
 import { binaryDisplayClass } from "./home/displayAs";
+import { isPressButton } from "./home/buttonCardModel";
 import type { Control } from "./types";
 
 type Labels = [string, string, string, string]; // on/off Norwegian, on/off English
@@ -68,6 +69,13 @@ export function controlState(
   lang: string,
 ): string {
   const en = lang === "en";
+  if (
+    control &&
+    isPressButton(control) &&
+    state !== "unavailable" &&
+    state != null
+  )
+    return en ? "Button" : "Knapp";
   if (state == null || state === "unknown") return en ? "Unknown" : "Ukjent";
   if (state === "unavailable") return en ? "Unavailable" : "Utilgjengelig";
   if (control?.domain === "alarm_control_panel") {

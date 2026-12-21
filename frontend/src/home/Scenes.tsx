@@ -454,7 +454,11 @@ export function SceneEditor({
   offline: boolean;
   close: () => void;
   saved: (deleted?: boolean) => Promise<void>;
-  routine?: { label: string; persisted: boolean } & SceneSelection;
+  routine?: {
+    label: string;
+    custom: boolean;
+    persisted: boolean;
+  } & SceneSelection;
   persist?: (draft: Omit<Draft, "preserved">) => Promise<void>;
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
@@ -482,8 +486,8 @@ export function SceneEditor({
         window.confirm(
           routine?.persisted
             ? t(
-                "Rutinen er lagret, men ikke koblet til modusen. Lukke veilederen?",
-                "The routine is saved but not linked to the mode. Close the guide?",
+                "Scenen er lagret, men koblingen til rutinekortet mangler. Lukke veilederen?",
+                "The scene is saved but is not linked to the routines card. Close the guide?",
               )
             : routine
               ? t("Forkaste endringene i rutinen?", "Discard routine changes?")
@@ -578,10 +582,15 @@ export function SceneEditor({
             tabIndex={routine ? -1 : undefined}
           >
             {routine
-              ? t(
-                  `Hva skal skje i ${routine.label}-modus?`,
-                  `What should happen in ${routine.label} mode?`,
-                )
+              ? routine.custom
+                ? t(
+                    `Hva skal «${routine.label}» gjøre?`,
+                    `What should “${routine.label}” do?`,
+                  )
+                : t(
+                    `Hva skal skje i ${routine.label}-modus?`,
+                    `What should happen in ${routine.label} mode?`,
+                  )
               : id
                 ? t("Rediger scene", "Edit scene")
                 : t("Din nye scene", "Your new scene")}
@@ -963,10 +972,10 @@ export function SceneEditor({
               <p className="scene-explainer">
                 {t(
                   routine
-                    ? "Rutinen blir knyttet til modusknappen. Den kjøres først når du aktiverer og bekrefter modusen."
+                    ? "Rutinen vises på kortet Rutiner. Den kjøres først når du velger den og bekrefter."
                     : "Lagring aktiverer ikke scenen. Andre eksisterende innstillinger, som lysfarger, beholdes.",
                   routine
-                    ? "The routine will be linked to the mode button. It runs only when you activate and confirm the mode."
+                    ? "You’ll find this routine on the Routines card. It runs only when you select it and confirm."
                     : "Saving does not activate the scene. Other existing settings, such as light colors, are preserved.",
                 )}
               </p>
@@ -992,10 +1001,10 @@ export function SceneEditor({
         <p role="status" aria-live="polite" className="notice">
           {t(
             routine
-              ? "Lagrer rutinen og kobler den til modusen…"
+              ? "Lagrer rutinen…"
               : "Lagrer scenen og venter på bekreftelse fra hjemmesentralen…",
             routine
-              ? "Saving the routine and linking it to the mode…"
+              ? "Saving the routine…"
               : "Saving the scene and waiting for confirmation from the home hub…",
           )}
         </p>

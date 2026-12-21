@@ -13,6 +13,32 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from .ha import HAError
+from .models import normalize
+
+
+def available_camera(ha, identifier):
+    """Check the live entity on each request without rebuilding the entire home."""
+    # Only the initial POST may use the registry ID. All manifests and fragments
+    # use the canonical HA entity ID already bound to the authenticated session.
+    entity_id = identifier
+    if not identifier.startswith("camera."):
+        entity_id = next(
+            (
+                key
+                for key, entity in ha.entities.items()
+                if key.startswith("camera.") and entity.get("id") == identifier
+            ),
+            None,
+        )
+    state = ha.states.get(entity_id)
+    if state is None:
+        raise HTTPException(404, "camera_not_found")
+    controls = normalize({entity_id: state}, ha.entities, ha.devices)
+    if not controls or controls[0].domain != "camera":
+        raise HTTPException(404, "camera_not_found")
+    if controls[0].availability != "available" or not ha.connected:
+        raise HTTPException(503, "camera_unavailable")
+    return controls[0]
 
 
 class CameraStreams:
@@ -29,13 +55,21 @@ class CameraStreams:
         )
 
     async def close(self):
+        pending = [self.stop(sid) for sid in list(self.sessions)]
+        await asyncio.gather(*(task for task in pending if task), return_exceptions=True)
         await self.client.aclose()
+
+    def stop(self, sid):
+        session = self.sessions.pop(sid, None)
+        if session and (initial := session.pop("initial", None)):
+            initial[1].cancel()
+            return initial[1]
 
     def prune(self):
         now = time.monotonic()
-        self.sessions = {
-            k: s for k, s in self.sessions.items() if now - s["used"] < 120 and now - s["created"] < 3600
-        }
+        for sid, session in list(self.sessions.items()):
+            if now - session["used"] >= 120 or now - session["created"] >= 3600:
+                self.stop(sid)
 
     def upstream_url(self, base, value):
         """Keep HA's canonical API paths behind the configured Supervisor prefix."""
@@ -47,7 +81,7 @@ class CameraStreams:
             parsed = parsed._replace(path=upstream.path + parsed.path.removeprefix("/api/"))
         return urlunsplit(parsed)
 
-    async def start(self, entity_id, owner):
+    async def start(self, entity_id, owner, *, start_playlist=False):
         sid = secrets.token_urlsafe(24)
         async with self.lock:
             self.prune()
@@ -85,8 +119,14 @@ class CameraStreams:
                 "created": now,
                 "used": now,
                 "resources": OrderedDict(),
+                "resource_ids": {},
             }
             rid = self.resource(self.sessions[sid], source, source)
+            if start_playlist:
+                # Overlap the HA playlist wait with the browser round trip and
+                # lazy player import. Never prefetch video, other cameras or keys.
+                session = self.sessions[sid]
+                session["initial"] = (rid, asyncio.create_task(self._initial_playlist(session, rid)))
             return {"id": sid, "path": f"home/camera-stream/{sid}/{rid}"}
         finally:
             self.pending.pop(sid, None)
@@ -113,14 +153,17 @@ class CameraStreams:
         ):
             raise HTTPException(502, "invalid_stream_resource")
         resources = session["resources"]
-        for rid, known in resources.items():
-            if known == url:
-                resources.move_to_end(rid)
-                return rid
+        # LL-HLS repeats most of the same URLs in every playlist refresh.
+        ids = session["resource_ids"]
+        if rid := ids.get(url):
+            resources.move_to_end(rid)
+            return rid
         rid = secrets.token_urlsafe(18)
         resources[rid] = url
+        ids[url] = rid
         while len(resources) > 512:
-            resources.popitem(last=False)
+            _, expired = resources.popitem(last=False)
+            ids.pop(expired)
         return rid
 
     def source(self, session, rid, query):
@@ -182,6 +225,30 @@ class CameraStreams:
             headers=response_headers,
         )
 
+    async def _initial_playlist(self, session, rid):
+        try:
+            data = await self.fetch(session, rid, {})
+        except HTTPException:
+            return None  # Allow the normal client request to retry a cold camera.
+        return time.monotonic(), data
+
+    async def playlist(self, session, rid, query):
+        initial = session.get("initial")
+        if initial and initial[0] == rid and not query:
+            try:
+                result = await initial[1]
+            except asyncio.CancelledError:
+                if "initial" not in session:
+                    raise HTTPException(404, "stream_expired") from None
+                raise
+            finally:
+                session.pop("initial", None)
+            # The first URL can itself contain live media references. A delayed
+            # browser must always get a fresh playlist, never an old live edge.
+            if result and time.monotonic() - result[0] < 2:
+                return result[1]
+        return await self.fetch(session, rid, query)
+
     async def fetch(self, session, rid, query):
         parsed, url = self.source(session, rid, query)
         playlist = parsed.path.endswith(".m3u8")
@@ -234,32 +301,23 @@ def camera_router(ha, user, settings):
     def owner(current):
         return current["id"], current["csrf"]
 
-    def available(entity):
-        c = next((c for c in ha.controls() if c.id == entity or c.entity_id == entity), None)
-        if not c or c.domain != "camera":
-            raise HTTPException(404, "camera_not_found")
-        if c.availability != "available" or not ha.connected:
-            raise HTTPException(503, "camera_unavailable")
-        return c
-
     @router.post("/camera/{id}/live")
     async def start(id: str, current=Depends(user)):
-        return await streams.start(available(id).entity_id, owner(current))
+        return await streams.start(available_camera(ha, id).entity_id, owner(current), start_playlist=True)
 
     @router.get("/camera-stream/{sid}/{rid}")
     async def resource(sid: str, rid: str, request: Request, current=Depends(user)):
         session = streams.session(sid, owner(current))
-        available(session["entity_id"])
-        parsed, _ = streams.source(session, rid, request.query_params)
-        if not parsed.path.endswith(".m3u8"):
+        available_camera(ha, session["entity_id"])
+        if not urlsplit(session["resources"].get(rid, "")).path.endswith(".m3u8"):
             return await streams.media(session, rid, request.query_params, request.headers.get("range"))
-        data, media = await streams.fetch(session, rid, request.query_params)
+        data, media = await streams.playlist(session, rid, request.query_params)
         return Response(data, media_type=media, headers={"Cache-Control": "private, no-store"})
 
     @router.delete("/camera-stream/{sid}")
     async def stop(sid: str, current=Depends(user)):
         streams.session(sid, owner(current))
-        streams.sessions.pop(sid, None)
+        streams.stop(sid)
         return {"stopped": True}
 
     return router

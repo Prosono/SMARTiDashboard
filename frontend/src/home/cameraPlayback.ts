@@ -5,6 +5,55 @@ export type CameraState =
   "idle" | "loading" | "playing" | "buffering" | "error" | "blocked";
 export type CameraIssue = "unavailable" | "limit" | "timeout" | "unsupported";
 
+type View = {
+  status: (state: CameraState) => void;
+  issue: (issue: CameraIssue) => void;
+};
+
+/** A tile may transfer its decoder, already buffered frames and relay together. */
+export class CameraHandoff {
+  readonly video = document.createElement("video");
+  private state: CameraState = "loading";
+  private view?: View;
+  private stop?: () => void;
+
+  constructor(readonly id: string) {
+    this.video.muted = true;
+    this.video.autoplay = true;
+    this.video.playsInline = true;
+    this.video.controls = true;
+  }
+
+  attach(host: HTMLElement, view: View) {
+    this.view = view;
+    host.appendChild(this.video);
+    view.status(this.state);
+    this.stop ??= cameraPlayback(
+      this.video,
+      this.id,
+      (state) => {
+        this.state = state;
+        this.view?.status(state);
+      },
+      (issue) => this.view?.issue(issue),
+    );
+  }
+
+  release(slot: { current: CameraHandoff | null } | null) {
+    this.view = undefined;
+    if (slot && this.state !== "error" && this.state !== "blocked")
+      slot.current = this;
+    // React first cleans up layout effects, then mounts the dialog's effects.
+    // Keep no grace-period timer or background stream if nothing takes over.
+    queueMicrotask(() => {
+      if (this.view) return;
+      if (slot?.current === this) slot.current = null;
+      this.stop?.();
+      this.video.remove();
+    });
+  }
+}
+
 /** One bounded recovery, one player and one relay session per visible card. */
 export function cameraPlayback(
   element: HTMLVideoElement,
@@ -107,6 +156,11 @@ export function cameraPlayback(
       }
       player = new Hls({
         enableWorker: true,
+        // Consume fragments as the relay sends them. An adaptive stream may
+        // step up quality as soon as the first playable rendition has started.
+        progressive: true,
+        startLevel: 0,
+        startFragPrefetch: true,
         lowLatencyMode: true,
         capLevelToPlayerSize: true,
         maxLiveSyncPlaybackRate: 1.1,

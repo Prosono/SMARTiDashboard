@@ -12,6 +12,7 @@ export function FlowTree({
   home,
   lang,
   recipientLabels,
+  triggers,
   onSelect,
   onAppend,
   depth = 0,
@@ -22,6 +23,7 @@ export function FlowTree({
   kind: FlowKey;
   home: Home;
   lang: string;
+  triggers?: any[];
   recipientLabels?: ReadonlyMap<string, string>;
   onSelect: (p: FlowPath) => void;
   onAppend: (p: FlowPath, kind: FlowKey) => void;
@@ -30,7 +32,14 @@ export function FlowTree({
 }) {
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
   const [open, setOpen] = useState(depth < 3);
-  const summary = flowNarrative(row, kind, home, lang, recipientLabels);
+  const summary = flowNarrative(
+    row,
+    kind,
+    home,
+    lang,
+    recipientLabels,
+    triggers,
+  );
   const groups = flowGroups(row, path, lang);
   const extras = [
     "for",
@@ -140,6 +149,7 @@ export function FlowTree({
                       home={home}
                       lang={lang}
                       recipientLabels={recipientLabels}
+                      triggers={triggers}
                       onSelect={onSelect}
                       onAppend={onAppend}
                       depth={depth + 1}
@@ -164,6 +174,7 @@ export function FlowTree({
                   home={home}
                   lang={lang}
                   recipientLabels={recipientLabels}
+                  triggers={triggers}
                   onSelect={onSelect}
                   onAppend={onAppend}
                   depth={depth + 1}

@@ -80,6 +80,22 @@ describe("virtual flow execution", () => {
     expect(r.states["light.lamp"].attributes.brightness).toBe(128);
     expect({ config, home, s }).toEqual(before);
   });
+  it("previews supported light effects and RGB values without changing the lamp", () => {
+    const config = base([
+      { ...on, data: { rgb_color: [48, 88, 255], effect: "Pulse" } },
+    ]);
+    const s = scenario(config);
+    s.after["light.lamp"].attributes.effect_list = ["Pulse"];
+    const result = simulateFlow(config, home, s);
+    expect(result.states["light.lamp"].attributes).toMatchObject({
+      rgb_color: [48, 88, 255],
+      effect: "Pulse",
+    });
+    expect(s.after["light.lamp"].attributes.effect).toBeUndefined();
+    expect(simulateFlow(config, home, scenario(config)).status).not.toBe(
+      "completed",
+    );
+  });
   it("requires an actual state transition and preserves zero-valued attributes", () => {
     const config = base(
       [],
@@ -196,6 +212,130 @@ describe("virtual flow execution", () => {
       ),
     ).toBe(true);
     expect(r.events.some((e) => e.path.includes("default"))).toBe(false);
+  });
+  it("plays the chosen path through grouped checks, parallel steps and a joined if/else", () => {
+    const cold = {
+      condition: "numeric_state",
+      entity_id: "sensor.temp",
+      below: 20,
+    };
+    const moving = {
+      condition: "state",
+      entity_id: "binary_sensor.motion",
+      state: "on",
+    };
+    const lampOn = { condition: "state", entity_id: "light.lamp", state: "on" };
+    const c = base([
+      {
+        choose: [
+          {
+            alias: "Kveld",
+            conditions: [
+              {
+                condition: "and",
+                conditions: [
+                  cold,
+                  { condition: "or", conditions: [lampOn, moving] },
+                ],
+              },
+            ],
+            sequence: [
+              {
+                parallel: [
+                  { sequence: [{ delay: 10 }, on] },
+                  {
+                    sequence: [
+                      { delay: 3 },
+                      { ...on, target: { entity_id: "light.other" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          { conditions: [cold], sequence: [{ stop: "Second match" }] },
+        ],
+        default: [off],
+      },
+      { if: [lampOn], then: [off], else: [on] },
+    ]);
+    const s = scenario(c);
+    const r = simulateFlow(c, home, s);
+    expect(r.status).toBe("completed");
+    expect(
+      r.events.find((e) => e.status === "done" && e.path.length === 2)?.detail,
+    ).toContain("Kveld");
+    expect(r.events.at(-1)?.at).toBe(10000);
+    const branch = ["actions", 0, "choose", 0];
+    const lanes = [...branch, "sequence", 0, "parallel"];
+    const first = simulationPath([...lanes, 0, "sequence", 1]);
+    const second = simulationPath([...lanes, 1, "sequence", 1]);
+    const halfway = simulationFrame(
+      r.events,
+      r.events.findIndex((e) => e.at === 10000),
+    );
+    expect(halfway.nodes['["actions",0]']).toBe("running");
+    expect(halfway.steps[second]).toBe("done");
+    expect(halfway.steps[first]).toBeUndefined();
+    const { steps } = simulationFrame(r.events, r.events.length);
+    expect(steps[first]).toBe("done");
+    expect(
+      steps[
+        simulationPath([
+          ...branch,
+          "conditions",
+          0,
+          "conditions",
+          1,
+          "conditions",
+          0,
+        ])
+      ],
+    ).toBe("failed");
+    expect(steps['["actions",1,"then",0]']).toBe("done");
+    expect(steps['["actions",1,"else",0]']).toBeUndefined();
+    expect(steps['["actions",0,"default",0]']).toBeUndefined();
+    expect(r.states["light.lamp"].state).toBe("off");
+
+    s.after["sensor.temp"].state = "25";
+    const fallback = simulateFlow(c, home, s);
+    const alternative = simulationFrame(
+      fallback.events,
+      fallback.events.length,
+    );
+    expect(alternative.steps['["actions",0,"default",0]']).toBe("done");
+    expect(alternative.steps['["actions",1,"else",0]']).toBe("done");
+    expect(alternative.steps[first]).toBeUndefined();
+    expect(fallback.states["light.lamp"].state).toBe("on");
+  });
+  it("continues without reporting a fallback when no matching branch exists", () => {
+    const unmet = { condition: "state", entity_id: "light.lamp", state: "on" };
+    const c = base([
+      { choose: [{ conditions: [unmet], sequence: [on] }] },
+      { if: [unmet], then: [on], else: [] },
+      on,
+    ]);
+    const r = simulateFlow(c, home, scenario(c), "en");
+    expect(
+      ends(r)
+        .filter((e) => e.status === "done")
+        .map((e) => e.detail),
+    ).toEqual([
+      expect.stringContaining("No match"),
+      expect.stringContaining("No steps"),
+      expect.stringContaining("Changed virtual devices"),
+    ]);
+  });
+  it("marks only the interrupted branch and its parents as blocked", () => {
+    const c = base([
+      { if: [], then: [{ sequence: [{ action: "script.away" }] }], else: [on] },
+    ]);
+    const r = simulateFlow(c, home, scenario(c));
+    const { nodes, steps } = simulationFrame(r.events, r.events.length);
+    expect(nodes['["actions",0]']).toBe("blocked");
+    expect(steps['["actions",0,"then",0]']).toBe("blocked");
+    expect(steps['["actions",0,"then",0,"sequence",0]']).toBe("blocked");
+    expect(steps['["actions",0,"else",0]']).toBeUndefined();
   });
   it("an action condition only stops its own nested sequence, but stops the root sequence when placed there", () => {
     const condition = {

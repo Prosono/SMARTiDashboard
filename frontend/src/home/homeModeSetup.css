@@ -168,3 +168,188 @@
 .routine-scenes button:hover {
   background: var(--tint);
 }
+
+/* Keep editing controls outside the quick-run buttons. */
+.home-mode-input {
+  display: grid;
+  gap: 7px;
+  font-weight: 600;
+}
+.home-mode-input input,
+.home-mode-search,
+.home-mode-settings input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  font-size: 1rem;
+  font-weight: 400;
+}
+html[data-home-style="harmony"]
+  .home-canvas-expanded
+  .home-grid-routines
+  > nav.home-modes {
+  /* Full names stay readable even on narrow phones with many shortcuts. */
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  grid-auto-rows: minmax(58px, auto);
+  button .home-mode-title {
+    display: block;
+    font-size: 0.92rem;
+  }
+}
+.home-mode-settings {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.home-mode-settings > p {
+  margin: 6px 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.home-mode-settings .home-mode-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  min-height: 46px;
+  padding: 8px 16px;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  font-weight: 600;
+}
+.home-mode-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.home-mode-name > svg {
+  margin-right: 4px;
+  flex: none;
+  color: var(--accent);
+}
+.home-mode-name > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-mode-name > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--text);
+}
+.home-mode-name > button:is(:hover, :focus-visible):not(:disabled),
+.home-mode-name > button[type="submit"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.home-mode-name > button:disabled {
+  opacity: 0.5;
+}
+.home-mode-setup,
+.home-mode-input,
+.scene-editor[data-routine] .scene-review,
+.scene-editor[data-routine] h2,
+.dashboard-settings-dialog:has(.home-mode-setup)
+  .dashboard-settings-heading
+  h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scene-editor[data-routine] h2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+html[data-home-style="harmony"]
+  .home-canvas
+  .home-canvas-cell
+  .home-canvas-content
+  > .home-grid-routines {
+  /* The general 250px preview minimum would cover the controls on a short row. */
+  min-height: 100%;
+  padding: 14px clamp(12px, 5cqi, 20px);
+  gap: 12px;
+}
+html[data-home-style="harmony"]
+  :is(.home-canvas, .card-builder-preview, .home-canvas-expanded)
+  .home-grid-routines {
+  > header {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
+  }
+  > header > svg {
+    margin-right: 5px;
+  }
+  > header:has(.home-mode-pages) {
+    gap: 2px;
+  }
+  > header h2 {
+    min-width: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  > header button {
+    min-width: 34px;
+    min-height: 36px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border-radius: 10px;
+    color: inherit;
+  }
+  > header button:hover:not(:disabled) {
+    background: #ffffff21;
+  }
+  .home-mode-pages {
+    display: flex;
+    align-items: center;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    gap: 2px;
+  }
+  .home-mode-empty {
+    grid-column: 1 / -1;
+    align-self: center;
+  }
+  .home-modes button .home-mode-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.22;
+  }
+}
+@container (max-width: 340px) {
+  html[data-home-style="harmony"]
+    .home-grid-routines:has(.home-mode-pages)
+    > header
+    > svg,
+  html[data-home-style="harmony"]
+    .home-grid-routines
+    .home-modes
+    .mode-configured
+    > svg {
+    display: none;
+  }
+}

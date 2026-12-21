@@ -47,6 +47,7 @@ class Command(BaseModel):
         "set_hvac_mode",
         "set_brightness",
         "activate",
+        "press",
         "lock",
         "unlock",
         "open_cover",
@@ -82,6 +83,8 @@ def normalize(states, entities, devices, temperature_unit=None):
             "climate",
             "sensor",
             "binary_sensor",
+            "button",
+            "input_button",
             "automation",
             "lock",
             "cover",
@@ -162,6 +165,8 @@ def normalize(states, entities, devices, temperature_unit=None):
             caps.append(Capability(kind=a.get("device_class", domain), unit=a.get("unit_of_measurement")))
         if domain in {"scene", "script"}:
             caps.append(Capability(kind="scene", actions=["activate"]))
+        if domain in {"button", "input_button"}:
+            caps.append(Capability(kind="button", actions=["press"]))
         if domain == "lock":
             caps.append(Capability(kind="lock", actions=["lock", "unlock"]))
         if domain == "cover":
@@ -276,8 +281,11 @@ def normalize(states, entities, devices, temperature_unit=None):
                     ),
                 },
                 capabilities=caps,
-                availability=raw
-                if raw in {"unknown", "unavailable"} and not (domain == "scene" and raw == "unknown")
+                # A button or scene with no previous activation has no timestamp yet.
+                availability="available"
+                if raw == "unknown" and domain in {"scene", "button", "input_button"}
+                else raw
+                if raw in {"unknown", "unavailable"}
                 else "available",
                 updated_at=state.get("last_updated"),
                 integration=registry.get("platform"),

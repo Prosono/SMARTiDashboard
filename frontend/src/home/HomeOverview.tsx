@@ -7,11 +7,6 @@ import { SettingsDialog } from "./SettingsDialog";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  House,
-  Moon,
-  Briefcase,
-  Plane,
-  Settings2,
   Zap,
   LayoutGrid,
   Sofa,
@@ -20,7 +15,6 @@ import {
   Bath,
   Trees,
   Car,
-  Play,
 } from "lucide-react";
 import { api } from "../api";
 import type { Home, Control } from "../types";
@@ -30,8 +24,14 @@ import { Energy } from "./EnergyOverview";
 import { EnergyPlatform } from "./EnergyPlatform";
 import { EnergyFlow } from "./EnergyFlow";
 import { Scenes } from "./Scenes";
-import { HomeModeSetup, type HomeMode } from "./HomeModeSetup";
-import { RoutineScenes } from "./RoutineScenes";
+import { HomeModeSetup } from "./HomeModeSetup";
+import { RoutineSettings } from "./RoutineSettings";
+import {
+  RoutineCard,
+  routineList,
+  routinesPerPage,
+  type Routine,
+} from "./RoutineCard";
 import { allControls } from "../access";
 import { HomeTabs, homeTabs, type HomeTab } from "./HomeTabs";
 import { ClimateOverview } from "./ClimateOverview";
@@ -43,7 +43,6 @@ import { CategoryHeading, HomeBannerless } from "./CategoryIntro";
 import { HomeGrid } from "./HomeGrid";
 import { equipmentSummaryCards } from "./EquipmentSummaryCards";
 import { RoomSummaryCard } from "./RoomSummaryCard";
-import { CardIcon, CardTitle } from "./CardPresentation";
 import { HomeGridGuard } from "./HomeGridGuard";
 import { HomePageTools, useHomePageTools } from "./HomePageTools";
 import { HomeToolbar } from "./HomeToolbar";
@@ -57,16 +56,11 @@ export type HomePreferences = {
   energy: string | null;
   cameras: string[];
   modes: Record<string, string | null>;
+  routines?: { id: string; name: string | null }[];
   mode_scenes?: Record<string, string[]>;
   images: Record<string, boolean>;
   icons?: Record<string, string>;
 };
-const modes: { id: HomeMode; nb: string; en: string; Icon: typeof House }[] = [
-  { id: "home", nb: "Hjemme", en: "Home", Icon: House },
-  { id: "away", nb: "Borte", en: "Away", Icon: Briefcase },
-  { id: "night", nb: "Natt", en: "Night", Icon: Moon },
-  { id: "holiday", nb: "Ferie", en: "Holiday", Icon: Plane },
-];
 // These are decorative room moods; personal room photos always take precedence.
 export const homeAsset = (name: string) =>
   new URL(`home/${name}.webp`, document.baseURI).href;
@@ -155,7 +149,10 @@ export function HomeOverview({
   const [configuring, configure] = useState(false),
     [search, searchFor] = useState("");
   const [showRoutines, setShowRoutines] = useState(false);
-  const [settingUpMode, setSettingUpMode] = useState<HomeMode | null>(null);
+  const [settingUpMode, setSettingUpMode] = useState<Routine | "new" | null>(
+    null,
+  );
+  const [routinePage, setRoutinePage] = useState(0);
   const canManageModes = admin && allControls(h);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
@@ -174,7 +171,7 @@ export function HomeOverview({
     (c) => c.domain !== "scene" && h.favorites.includes(c.entity_id),
   );
   async function change(work: () => Promise<unknown>) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setMessage("");
     try {
@@ -183,6 +180,7 @@ export function HomeOverview({
         qc.invalidateQueries({ queryKey: ["home-preferences"] }),
         qc.invalidateQueries({ queryKey: ["home"] }),
       ]);
+      return true;
     } catch {
       setMessage(
         t(
@@ -190,6 +188,7 @@ export function HomeOverview({
           "Could not save the change. Try again.",
         ),
       );
+      return false;
     } finally {
       setBusy(false);
     }
@@ -229,15 +228,18 @@ export function HomeOverview({
       });
     });
   }
-  function modeActionIds(id: string) {
-    const primary = pref?.modes[id];
-    return primary ? [primary, ...(pref?.mode_scenes?.[id] ?? [])] : [];
-  }
-  function modeControl(key: string) {
-    return h.controls.find((c) => c.id === key || c.entity_id === key);
-  }
-  async function runMode(id: string, label: string) {
-    const ids = modeActionIds(id);
+  const routines = useMemo(() => routineList(pref, lang), [pref, lang]);
+  const setup = (routine?: Routine) => setSettingUpMode(routine ?? "new");
+  const modeControl = useMemo(() => {
+    const lookup = new Map<string, Control>();
+    for (const c of h.controls)
+      if (["scene", "script", "automation"].includes(c.domain)) {
+        lookup.set(c.id, c);
+        lookup.set(c.entity_id, c);
+      }
+    return (key: string) => lookup.get(key);
+  }, [h.controls]);
+  async function runMode({ id, label, ids }: Routine) {
     const targets = ids.map(modeControl);
     if (!targets.every((c): c is Control => !!c && usable(c))) return;
     const names = targets
@@ -280,158 +282,27 @@ export function HomeOverview({
       setBusy(false);
     }
   }
-  const routines = (
-    <nav className="home-modes" aria-label={t("Hjemmemoduser", "Home modes")}>
-      {modes.map((m) => {
-        const targets = modeActionIds(m.id).map(modeControl);
-        const target = targets[0];
-        return (
-          <button
-            key={m.id}
-            className={target ? "mode-configured" : "mode-unconfigured"}
-            aria-label={`${t(m.nb, m.en)}: ${target ? t("Kjør rutine", "Run routine") : t("Lag rutine", "Create routine")}`}
-            title={
-              target
-                ? targets
-                    .map((c) => c?.name || t("Utilgjengelig", "Unavailable"))
-                    .join(" → ")
-                : canManageModes
-                  ? t("Lag eller velg rutine", "Create or choose routine")
-                  : t(
-                      "En administrator kan lage en rutine.",
-                      "An administrator can create a routine.",
-                    )
-            }
-            disabled={
-              busy ||
-              offline ||
-              !h.connected ||
-              (!!target &&
-                (!allControls(h) || targets.some((c) => !c || !usable(c)))) ||
-              !pref ||
-              (!target && !canManageModes)
-            }
-            onClick={() =>
-              target ? runMode(m.id, t(m.nb, m.en)) : setSettingUpMode(m.id)
-            }
-          >
-            <m.Icon size={19} />
-            <span>
-              {t(m.nb, m.en)}
-              <small>
-                {target
-                  ? t("Kjør rutine", "Run routine")
-                  : t("Lag rutine", "Create routine")}
-              </small>
-            </span>
-            {target && (
-              <span className="mode-run" aria-hidden="true">
-                <Play size={21} fill="currentColor" />
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </nav>
-  );
-  const routineSettings = (showRoutines || configuring) && pref && (
-    <fieldset
-      className="home-mode-settings"
-      disabled={busy || offline || !h.connected}
-    >
+  const routineSettings =
+    (showRoutines || configuring) &&
+    pref &&
+    (canManageModes ? (
+      <RoutineSettings
+        routines={routines}
+        home={h}
+        lang={lang}
+        disabled={busy || offline || !h.connected}
+        change={change}
+        resolve={modeControl}
+        setup={setup}
+      />
+    ) : (
       <p>
         {t(
-          "Velg en scene, et skript eller en automasjon for hver modus. Ekstra scener kjøres i valgt rekkefølge etterpå. Endringene lagres uten å starte rutinen.",
-          "Choose a scene, script or automation for each mode. Additional scenes run afterwards in the order you choose. Changes are saved without starting the routine.",
+          "En administrator kan koble til rutiner.",
+          "An administrator can connect routines.",
         )}
       </p>
-      {canManageModes ? (
-        modes.map((m) => {
-          const label = t(m.nb, m.en);
-          const stored = pref.modes[m.id];
-          const primary = stored && (modeControl(stored)?.id ?? stored);
-          const extras = pref.mode_scenes?.[m.id] ?? [];
-          const update = (id: string | null, sceneIds: string[]) =>
-            change(() =>
-              api(`home/modes/${m.id}`, "PUT", {
-                control_id: id,
-                scene_ids: sceneIds,
-              }),
-            );
-          return (
-            <div className="home-mode-binding" key={m.id}>
-              <strong>{label}</strong>
-              <select
-                aria-label={`${t("Rutine for", "Routine for")} ${label}`}
-                value={primary || ""}
-                onChange={(e) => {
-                  const id = e.target.value || null;
-                  if (
-                    !id &&
-                    extras.length &&
-                    !window.confirm(
-                      t(
-                        "Fjerne hele rutinen fra modusen? Scenene beholdes.",
-                        "Unlink the entire routine from the mode? The scenes will be kept.",
-                      ),
-                    )
-                  )
-                    return;
-                  void update(id, id ? extras : []);
-                }}
-              >
-                <option value="">
-                  {t("Ikke konfigurert", "Not configured")}
-                </option>
-                {primary && !h.controls.some((c) => c.id === primary) && (
-                  <option disabled value={primary}>
-                    {t("Utilgjengelig", "Unavailable")}
-                  </option>
-                )}
-                {[
-                  ["scene", t("Scener", "Scenes")],
-                  ["script", t("Skript", "Scripts")],
-                  ["automation", t("Automasjoner", "Automations")],
-                ].map(([domain, group]) => {
-                  const choices = h.controls.filter(
-                    (c) => c.domain === domain && !extras.includes(c.id),
-                  );
-                  return (
-                    choices.length > 0 && (
-                      <optgroup label={group} key={domain}>
-                        {choices.map((c) => (
-                          <option key={c.id} value={c.id} disabled={!usable(c)}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )
-                  );
-                })}
-              </select>
-              {primary && (
-                <RoutineScenes
-                  home={h}
-                  lang={lang}
-                  label={label}
-                  primary={primary}
-                  ids={extras}
-                  onChange={(ids) => void update(primary, ids)}
-                />
-              )}
-            </div>
-          );
-        })
-      ) : (
-        <p>
-          {t(
-            "En administrator kan koble til rutiner.",
-            "An administrator can connect routines.",
-          )}
-        </p>
-      )}
-    </fieldset>
-  );
+    ));
   const activeTitle =
     tab === "misc" && lang !== "en"
       ? "Mer"
@@ -723,12 +594,7 @@ export function HomeOverview({
                           </details>
                         )}
                         <details>
-                          <summary>
-                            {t(
-                              "Hjemme, Borte, Natt og Ferie",
-                              "Home, Away, Night and Holiday",
-                            )}
-                          </summary>
+                          <summary>{t("Rutiner", "Routines")}</summary>
                           {routineSettings}
                         </details>
                       </fieldset>
@@ -771,31 +637,38 @@ export function HomeOverview({
                             {
                               id: "routines",
                               title: t("Rutiner", "Routines"),
+                              summary: {
+                                reading: routines.length
+                                  ? t("Velg rutine", "Choose routine")
+                                  : t("Ingen rutiner ennå", "No routines yet"),
+                                detail:
+                                  routines.length > routinesPerPage
+                                    ? t(
+                                        `${routines.length} rutiner`,
+                                        `${routines.length} routines`,
+                                      )
+                                    : routines.map((r) => r.label).join(" · "),
+                                icon: "routines",
+                              },
                               content: (
-                                <section className="home-grid-routines">
-                                  <header>
-                                    <CardIcon fallback={LayoutGrid} size={22} />
-                                    <h2>
-                                      <CardTitle>
-                                        {t("Rutiner", "Routines")}
-                                      </CardTitle>
-                                    </h2>
-                                    <button
-                                      disabled={!pref}
-                                      onClick={() => {
-                                        setMessage("");
-                                        setShowRoutines(true);
-                                      }}
-                                      aria-label={t(
-                                        "Velg rutiner",
-                                        "Choose routines",
-                                      )}
-                                    >
-                                      <Settings2 size={18} />
-                                    </button>
-                                  </header>
-                                  {routines}
-                                </section>
+                                <RoutineCard
+                                  routines={routines}
+                                  lang={lang}
+                                  canManage={canManageModes}
+                                  canRun={allControls(h)}
+                                  disabled={
+                                    busy || offline || !h.connected || !pref
+                                  }
+                                  current={routinePage}
+                                  setPage={setRoutinePage}
+                                  resolve={modeControl}
+                                  configure={() => {
+                                    setMessage("");
+                                    setShowRoutines(true);
+                                  }}
+                                  setup={setup}
+                                  run={runMode}
+                                />
                               ),
                             },
                             ...(canView("people")
@@ -1000,22 +873,25 @@ export function HomeOverview({
             </HomeTabs>
             {settingUpMode && canManageModes && (
               <HomeModeSetup
-                key={settingUpMode}
-                mode={settingUpMode}
-                label={t(
-                  modes.find((m) => m.id === settingUpMode)!.nb,
-                  modes.find((m) => m.id === settingUpMode)!.en,
-                )}
+                key={settingUpMode === "new" ? "new" : settingUpMode.id}
+                routine={settingUpMode === "new" ? null : settingUpMode}
                 home={h}
                 offline={offline}
                 lang={lang}
                 close={() => setSettingUpMode(null)}
-                saved={() => {
+                saved={(id) => {
+                  const updated = qc.getQueryData<HomePreferences>([
+                    "home-preferences",
+                  ]);
+                  const index =
+                    updated?.routines?.findIndex((r) => r.id === id) ?? -1;
+                  if (index >= 0)
+                    setRoutinePage(Math.floor(index / routinesPerPage));
                   setSettingUpMode(null);
                   setMessage(
                     t(
-                      "Rutinen er lagret og knyttet til modusen. Den ble ikke aktivert.",
-                      "The routine is saved and linked to the mode. It was not activated.",
+                      "Rutinen er lagret. Den ble ikke aktivert.",
+                      "Routine saved. It was not activated.",
                     ),
                   );
                 }}

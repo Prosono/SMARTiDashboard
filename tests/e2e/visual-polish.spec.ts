@@ -134,7 +134,7 @@ test("phone dialogs do not focus the whole panel and shared artwork follows devi
   });
 });
 
-test("camera recovers a failed startup, decodes video and releases the preview when the full card opens", async ({
+test("camera recovers a failed startup and keeps decoding across expansion without reopening HA", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -219,12 +219,18 @@ test("camera recovers a failed startup, decodes video and releases the preview w
     .toBeGreaterThan(0.2);
   await expect(preview.locator(".camera-state")).toHaveText("LIVE");
   expect(starts).toBe(2);
+  const playing = await preview.locator("video").elementHandle();
+  const before = await playing.evaluate((v: HTMLVideoElement) => v.currentTime);
   await page
     .getByRole("button", { name: "Vis hele kortet: Testkamera", exact: true })
     .click();
   const expanded = page.getByRole("dialog").locator(".camera-live-card");
-  await expect.poll(() => stopped.includes("fixture2")).toBe(true);
-  await expect(preview.locator("video")).not.toHaveAttribute("src", /./);
+  await expect(preview.locator("video")).toHaveCount(0);
+  expect(
+    await expanded
+      .locator("video")
+      .evaluate((v, original) => v === original, playing),
+  ).toBe(true);
   await expect
     .poll(
       () =>
@@ -233,13 +239,25 @@ test("camera recovers a failed startup, decodes video and releases the preview w
           .evaluate((v: HTMLVideoElement) => v.currentTime),
       { timeout: 20000 },
     )
-    .toBeGreaterThan(0.2);
+    .toBeGreaterThan(before);
+  await page.keyboard.press("Escape");
+  await expect(preview.locator(".camera-state")).toHaveText("LIVE");
+  expect(
+    await preview
+      .locator("video")
+      .evaluate((v, original) => v === original, playing),
+  ).toBe(true);
+  expect(starts).toBe(2);
+  expect(stopped).toEqual([]);
+  await page
+    .getByRole("button", { name: "Vis hele kortet: Testkamera", exact: true })
+    .click();
   await expanded
     .getByRole("button", { name: "Stopp live: Testkamera", exact: true })
     .click();
-  await expect.poll(() => stopped.includes("fixture3")).toBe(true);
+  await expect.poll(() => stopped.includes("fixture2")).toBe(true);
   await page.keyboard.press("Escape");
-  await expect.poll(() => starts).toBe(4);
+  await expect.poll(() => starts).toBe(3);
   await page.getByRole("tab", { name: "Oversikt", exact: true }).click();
-  await expect.poll(() => stopped.includes("fixture4")).toBe(true);
+  await expect.poll(() => stopped.includes("fixture3")).toBe(true);
 });

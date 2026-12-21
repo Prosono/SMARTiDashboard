@@ -574,6 +574,7 @@ export function HomeGrid({
       }
       if (current.length >= 300) return current;
       const id =
+        selection.config.type !== "button" &&
         selection.base &&
         !current.some((item) => item.id === selection.base!.id)
           ? selection.base.id
@@ -583,14 +584,18 @@ export function HomeGrid({
         config: selection.config,
         w: isAmbientType(selection.config.type)
           ? ambientSize(selection.config).w
-          : selection.config.type === "graph"
-            ? 2
-            : selection.base?.w,
+          : selection.config.type === "button"
+            ? 1
+            : selection.config.type === "graph"
+              ? 2
+              : selection.base?.w,
         h: isAmbientType(selection.config.type)
           ? ambientSize(selection.config).h
-          : selection.config.type === "graph"
-            ? 3
-            : selection.base?.h,
+          : selection.config.type === "button"
+            ? 1
+            : selection.config.type === "graph"
+              ? 3
+              : selection.base?.h,
       };
       return grouped
         ? addRoomCard(current, card, roomOf)

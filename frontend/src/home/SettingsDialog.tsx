@@ -14,6 +14,7 @@ export const InSettingsDialog = createContext(false);
 /** Native top-layer dialog keeps focus inside and returns it to the opener. */
 export function SettingsDialog({
   title,
+  customHeading,
   lang,
   busy = false,
   compact = false,
@@ -24,6 +25,7 @@ export function SettingsDialog({
   footer,
 }: {
   title: string;
+  customHeading?: ReactNode;
   lang: string;
   busy?: boolean;
   compact?: boolean;
@@ -52,6 +54,29 @@ export function SettingsDialog({
       document.body.style.overflow = overflow;
     };
   }, [presentation]);
+  // A phone keyboard can cover the bottom of a native dialog without
+  // changing 100dvh. Keep the step actions in the visible part of the page.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (presentation !== "flow-step" || !viewport) return;
+    const dialog = ref.current!;
+    const sync = () => {
+      if (viewport.scale !== 1 || viewport.height >= window.innerHeight) {
+        dialog.style.removeProperty("--visible-height");
+        dialog.style.removeProperty("--visible-top");
+        return;
+      }
+      dialog.style.setProperty("--visible-height", viewport.height + "px");
+      dialog.style.setProperty("--visible-top", viewport.offsetTop + "px");
+    };
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+    };
+  }, [presentation]);
   const dialog = (
     <dialog
       ref={ref}
@@ -59,7 +84,8 @@ export function SettingsDialog({
       data-compact={compact || undefined}
       data-phone-safe-area={phoneSafeArea || undefined}
       data-presentation={presentation === "settings" ? undefined : presentation}
-      aria-labelledby={heading}
+      aria-label={customHeading ? title : undefined}
+      aria-labelledby={customHeading ? undefined : heading}
       aria-busy={busy}
       tabIndex={-1}
       onKeyDown={(event) => {
@@ -107,10 +133,12 @@ export function SettingsDialog({
       }}
     >
       <header className="dashboard-settings-heading">
-        <div>
-          {presentation === "settings" && <span>SMARTi</span>}
-          <h2 id={heading}>{title}</h2>
-        </div>
+        {customHeading ?? (
+          <div>
+            {presentation === "settings" && <span>SMARTi</span>}
+            <h2 id={heading}>{title}</h2>
+          </div>
+        )}
         <button
           type="button"
           disabled={busy}

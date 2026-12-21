@@ -139,8 +139,8 @@ export function FlowDeviceLibrary({
       </label>
       <p className="muted">
         {t(
-          "Dra inn en enhet. Velg deretter funksjon og Når, Og eller Så.",
-          "Drag in a device, then choose a function and When, And or Then.",
+          "Trykk på en enhet eller dra den inn i flyten.",
+          "Tap a device or drag it onto the canvas.",
         )}
       </p>
       {disabled && (

@@ -114,6 +114,10 @@ def visible(current, c):
 
 
 def controllable(current, c):
+    # Buttons can trigger automations across features or device maintenance.
+    if c.domain in {"button", "input_button"} and current["role"] != "admin":
+        if c.diagnostic or not ALL.issubset(set(current.get("permissions", ALL))):
+            return False
     return (
         visible(current, c)
         and can(current, feature(c) + ".control")

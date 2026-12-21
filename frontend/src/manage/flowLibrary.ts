@@ -15,6 +15,7 @@ export function newFlowStep(kind: FlowKind, type: string): Record<string, any> {
     return { trigger: "state", entity_id: "", to: "on" };
   }
   if (kind === "conditions") {
+    if (type === "trigger") return { condition: "trigger", id: [] };
     if (["and", "or", "not"].includes(type))
       return { condition: type, conditions: [] };
     if (type === "time")
@@ -111,6 +112,14 @@ export function flowLibrary(kind: FlowKind, lang: string) {
               t(
                 "For eksempel bare etter solnedgang.",
                 "For example, only after sunset.",
+              ),
+            ],
+            [
+              "trigger",
+              t("Starthendelse", "Starting event"),
+              t(
+                "Velg én eller flere hendelser som kan starte denne grenen.",
+                "Choose which events can start this branch.",
               ),
             ],
             [

@@ -1,3 +1,9 @@
+## 1.36.180
+- På telefon kan du følge en Flow ovenfra og ned. Trykk på kortene for å koble dem sammen og redigere stegene.
+- I Flow kan du kombinere flere hendelser og vilkår, lage «hvis» og «ellers»-grener og kjøre handlinger parallelt. Testmodus viser hvilken vei flyten tar.
+- Lag flere rutiner med egne navn og legg til knapper på dashbordet. Flow har også fått en ny fargevelger for RGB-lys.
+- Kameravisningen er optimalisert for raskere oppstart.
+
 ## 1.36.179
 - Under «Enheter» kan en administrator velge «Vis som» for å endre hvordan en enhet vises for alle i hjemmet. Velg «Automatisk» for å gå tilbake. Målinger og automasjoner beholdes.
 - Temperatur og luftfuktighet har fått egne bilder. Bildene for bevegelse, tilstedeværelse og manipulering skifter med sensorens status. Manglende målinger vises som ukjent eller utilgjengelig.

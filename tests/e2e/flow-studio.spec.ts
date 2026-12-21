@@ -80,6 +80,12 @@ test("flow studio keeps the canvas clear, anchors zoom and reveals tools without
     exact: true,
   });
   await options.click();
+  const palette = studio.getByRole("combobox", { name: "Farger" });
+  await expect(palette).toHaveValue("rgb");
+  await expect(studio.locator(".canvas-wire-glow").first()).toBeAttached();
+  await palette.selectOption("calm");
+  await expect(studio.locator(".canvas-wire-glow")).toHaveCount(0);
+  await palette.selectOption("rgb");
   await studio.getByRole("button", { name: "Rutenett", exact: true }).click();
   await expect(studio.locator(".canvas-viewport")).toHaveClass(/no-grid/);
   await studio.getByRole("button", { name: "Linjer", exact: true }).click();
@@ -163,16 +169,75 @@ test("flow studio keeps the canvas clear, anchors zoom and reveals tools without
   ).toBeFocused();
   await expect(studio.locator(".canvas-add")).toBeHidden();
 
-  await studio.locator(".canvas-actions .canvas-node-content").first().click();
+  const light = studio.locator(".canvas-actions .canvas-node-content").first();
+  await light.click();
   await expect(
     studio.locator('.canvas-actions[data-selected="true"]'),
   ).toHaveCount(1);
-  await expect(
-    page.getByRole("dialog", { name: "Tilpass steget", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Ferdig med steget", exact: true })
-    .click();
+  const step = page.getByRole("dialog", {
+    name: "Tilpass steget",
+    exact: true,
+  });
+  const done = step.getByRole("button", { name: "Ferdig med steget" });
+  await expect(step).toBeVisible();
+  if (info.project.name === "mobile") {
+    await test.step("editing a step on a narrow phone keeps actions in reach", async () => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      const target = step.getByRole("button", {
+        name: "Enhetene som skal styres",
+      });
+      const brightness = step.getByLabel("Lysstyrke (%)", { exact: true });
+      const cancel = step.getByRole("button", {
+        name: "Forkast endringer i steget",
+      });
+      await target.scrollIntoViewIfNeeded();
+      await expect(target).toBeInViewport({ ratio: 0.95 });
+      await brightness.tap();
+      // Reduced space while entering a value on a phone.
+      await page.setViewportSize({ width: 320, height: 380 });
+      await brightness.scrollIntoViewIfNeeded();
+      await brightness.fill("60");
+      for (const control of [brightness, cancel, done])
+        await expect(control).toBeInViewport({ ratio: 0.95 });
+      for (const area of [step, step.locator(".dashboard-settings-content")])
+        expect(
+          await area.evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(1);
+      await cancel.tap();
+      await expect(step).toBeHidden();
+      await page.setViewportSize({ width: 320, height: 568 });
+      await light.tap();
+      await expect(brightness).toHaveValue("45");
+    });
+  }
+  await test.step("editing the color of a light stays in the draft", async () => {
+    await step.getByRole("button", { name: "Legg til en enhet til" }).click();
+    const add = page.getByRole("dialog", { name: "Legg til en enhet til" });
+    await expect(add).toBeVisible();
+    await expect(add.getByRole("button", { name: /Pendellampe/ })).toHaveCount(
+      0,
+    );
+    await add.getByRole("button", { name: "Lukk enhetsvalg" }).click();
+    const slider = step.getByRole("slider", { name: /Juster lysstyrke/ });
+    await slider.press("ArrowRight");
+    await expect(step.getByLabel("Lysstyrke (%)", { exact: true })).toHaveValue(
+      "46",
+    );
+    await step.getByRole("button", { name: "Velg lysfarge" }).click();
+    await step.getByRole("button", { name: "Blå", exact: true }).click();
+    await expect(
+      step.getByRole("button", { name: "Velg fargetemperatur" }),
+    ).toHaveCount(0);
+    await done.click();
+    await expect(light).toContainText("Blå");
+    await expect(light.locator(".flow-color-sample")).toHaveCSS(
+      "color",
+      "rgb(37, 100, 255)",
+    );
+    await page.getByRole("button", { name: "Angre", exact: true }).click();
+    await expect(light.locator(".flow-color-sample")).toHaveCount(0);
+    await expect(light).toContainText("45");
+  });
   const output = (
     await (await page.request.get(`/api/manage/automations/${saved.id}`)).json()
   ).config;

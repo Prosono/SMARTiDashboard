@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
     .getByLabel("Passord", { exact: true })
     .fill("test-password-not-for-live");
   await page.getByRole("button", { name: "Logg inn", exact: true }).click();
-  await expect(page.locator(".home-welcome")).toBeVisible();
+  await expect(page.locator(".home-overview")).toBeVisible();
 });
 test("scenes create without execution, edit targets, favorite and activate directly", async ({
   page,
@@ -219,9 +219,15 @@ test("real HLS decoding starts only in view and stop releases the session", asyn
     });
   });
   await page.reload();
-  await expect(page.locator(".home-welcome")).toBeVisible();
+  await expect(page.locator(".home-overview")).toBeVisible();
   expect(starts).toBe(0);
   await page.getByRole("tab", { name: "Sikkerhet", exact: true }).click();
+  const phone = page.getByRole("button", { name: "Åpne kamera: Testkamera" });
+  if ((page.viewportSize()?.width || 0) <= 650) {
+    await expect(phone).toBeVisible();
+    expect(starts).toBe(0);
+    await phone.click();
+  }
   const card = page.locator(".camera-live-card");
   await card.scrollIntoViewIfNeeded();
   await expect
@@ -235,9 +241,13 @@ test("real HLS decoding starts only in view and stop releases the session", asyn
   expect(segments).toBeGreaterThan(0);
   await card.getByRole("button", { name: "Stopp live: Testkamera" }).click();
   await expect.poll(() => stops).toBeGreaterThan(0);
-  await expect(card.locator("video")).not.toHaveAttribute("src", /./);
+  await expect(card.locator("video")).toHaveCount(0);
   await card.getByRole("button", { name: "Start live: Testkamera" }).click();
   await expect.poll(() => starts).toBe(2);
+  if ((page.viewportSize()?.width || 0) <= 650) {
+    await page.keyboard.press("Escape");
+    await expect.poll(() => stops).toBe(2);
+  }
   await page.getByRole("tab", { name: "Oversikt", exact: true }).click();
   await expect(card).toHaveCount(0);
   await expect.poll(() => stops).toBe(2);

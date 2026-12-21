@@ -277,3 +277,193 @@
   font-size: 0.85rem;
   line-height: 1.5;
 }
+
+/* The picker and the precise value field remain available beside quick controls. */
+.flow-target-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.flow-target-heading .entity-picker {
+  flex: none;
+}
+.flow-target-heading .flow-add-inline {
+  white-space: nowrap;
+}
+.flow-form-entities:has(.flow-target-heading button) {
+  gap: 4px;
+}
+.flow-inspector .flow-level {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.flow-inspector .flow-level[data-adjustable] {
+  grid-template-columns: minmax(0, 1fr) 72px auto;
+}
+.flow-inspector .flow-level[data-adjustable] > label {
+  display: contents;
+}
+.flow-level[data-adjustable] label > :is(span, small) {
+  grid-column: 1/-1;
+}
+.flow-level[data-adjustable] label input {
+  grid-area: 2/2;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding: 8px 4px;
+}
+.flow-level[data-adjustable] .flow-icon-button {
+  grid-area: 2/3;
+}
+.flow-inspector .flow-level > input[type="range"] {
+  grid-area: 2/1;
+  width: 100%;
+  height: 44px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+[data-presentation="flow-step"] .flow-inspector {
+  margin-block: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-presentation="flow-step"] .flow-inspector .flow-form-section {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+[data-presentation="flow-step"] .flow-enabled {
+  min-height: 44px;
+  cursor: pointer;
+}
+[data-presentation="flow-step"] .flow-enabled input {
+  flex-shrink: 0;
+}
+[data-presentation="flow-step"] .flow-edit-arrange button:last-child {
+  color: var(--danger, #c9414e);
+}
+@media (max-width: 600px) {
+  .flow-designer
+    .dashboard-settings-dialog[data-presentation="flow-step"][open] {
+    width: 100%;
+    inset-block: calc(var(--phone-dialog-top) + var(--visible-top, 0px))
+      max(0px, 100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px));
+    margin: auto 0 0;
+    max-height: calc(var(--visible-height, 100dvh) - var(--phone-dialog-top));
+    border: 0;
+    border-radius: 24px 24px 0 0;
+    box-sizing: border-box;
+  }
+  .flow-designer [data-presentation="flow-step"] .dashboard-settings-heading {
+    padding: 14px 16px;
+  }
+  .flow-designer
+    [data-presentation="flow-step"]
+    .dashboard-settings-heading
+    h2 {
+    font-size: 21px;
+    line-height: 1.18;
+  }
+  [data-presentation="flow-step"] .flow-edit-summary {
+    gap: 10px;
+  }
+  .flow-designer [data-presentation="flow-step"] .flow-edit-summary p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .flow-designer [data-presentation="flow-step"] .dashboard-settings-content {
+    padding: 10px 18px 18px;
+    scroll-padding-block: 12px;
+  }
+  .flow-designer [data-presentation="flow-step"] .dashboard-settings-footer {
+    padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px));
+    flex-wrap: nowrap;
+  }
+  .flow-designer
+    [data-presentation="flow-step"]
+    .dashboard-settings-footer
+    button {
+    min-height: 48px;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .flow-designer
+    [data-presentation="flow-step"]
+    .dashboard-settings-footer
+    .primary {
+    flex: 1.6;
+  }
+  .flow-designer
+    [data-presentation="flow-step"]
+    .flow-inspector
+    .flow-form-section {
+    gap: 8px;
+    padding-bottom: 12px;
+  }
+  [data-presentation="flow-step"]
+    .flow-inspector
+    :is(button.flow-add-inline, button.flow-icon-button) {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  [data-presentation="flow-step"] .flow-inspector button.flow-icon-button {
+    min-width: 44px;
+  }
+  [data-presentation="flow-step"] .flow-entity-choice .entity-picker-opener {
+    padding: 10px 12px;
+    gap: 12px;
+    background: var(--soft);
+    border-color: transparent;
+    font-size: 16px;
+  }
+  [data-presentation="flow-step"]
+    .flow-inspector
+    .flow-optional-field:has(> button:only-child) {
+    border-top: 1px solid var(--line);
+    padding-top: 3px;
+  }
+  [data-presentation="flow-step"] .flow-edit-arrange {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  [data-presentation="flow-step"] .flow-edit-arrange button {
+    justify-content: center;
+    font-size: 14px;
+    padding: 8px;
+  }
+  [data-presentation="flow-step"]
+    .flow-edit-arrange
+    :is(span, button:last-child) {
+    grid-column: 1/-1;
+  }
+  [data-presentation="flow-step"]
+    .flow-inspector
+    :is(input:not([type="checkbox"]), select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (max-height: 500px) {
+  .flow-designer [data-presentation="flow-step"] .dashboard-settings-heading {
+    padding-block: 6px;
+  }
+  .flow-designer [data-presentation="flow-step"] .flow-edit-summary p {
+    display: none;
+  }
+  .flow-designer [data-presentation="flow-step"] .dashboard-settings-footer {
+    padding-block: 6px max(6px, env(safe-area-inset-bottom, 0px));
+  }
+}

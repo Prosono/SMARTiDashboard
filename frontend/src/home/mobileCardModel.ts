@@ -55,10 +55,7 @@ export function mobileCardSummary(
   if (!sources.length && card.id === "routines")
     return {
       reading: t("Velg eller lag rutine", "Choose or create routine"),
-      detail: t(
-        "Hjemme · Borte · Natt · Ferie",
-        "Home · Away · Night · Holiday",
-      ),
+      detail: t("Se rutinene dine", "See your routines"),
       icon: "routines",
     };
   if (!sources.length && card.id === "scenes")

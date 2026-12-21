@@ -1,4 +1,5 @@
 import type { Control, Home } from "../types";
+import { isPressButton } from "./buttonCardModel";
 import {
   batteryDeviceKey,
   batteryReadings,
@@ -16,7 +17,7 @@ export type BatteryAlert = {
 
 export const usable = (c: Control) =>
   c.availability === "available" &&
-  (c.domain === "scene"
+  (c.domain === "scene" || isPressButton(c)
     ? c.state !== "unavailable"
     : !["unknown", "unavailable"].includes(c.state));
 export function numeric(c: Control): number | null {

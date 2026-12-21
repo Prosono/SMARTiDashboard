@@ -373,28 +373,49 @@
 .flow-designer .flow-settings label {
   margin-top: 16px;
 }
+/* Step identity remains visible while editing longer actions. */
+.flow-designer [data-presentation="flow-step"] .dashboard-settings-heading {
+  gap: 12px;
+  padding-block: 16px;
+  background:
+    radial-gradient(
+      ellipse 190px 120% at 0 0,
+      color-mix(in srgb, var(--step-light) 16%, transparent),
+      transparent
+    ),
+    var(--surface);
+}
+[data-presentation="flow-step"]:has(.flow-edit-summary.flow-triggers) {
+  --step-light: var(--flow-event);
+}
+[data-presentation="flow-step"]:has(.flow-edit-summary.flow-conditions) {
+  --step-light: var(--flow-condition);
+}
+[data-presentation="flow-step"]:has(.flow-edit-summary.flow-actions) {
+  --step-light: var(--flow-action);
+}
 .flow-edit-summary {
   display: flex;
-  gap: 16px;
+  gap: 14px;
   align-items: center;
-  padding: 18px;
-  border: 1px solid var(--line);
-  background: var(--soft);
-  border-radius: 14px;
+  min-width: 0;
 }
-.flow-edit-summary > svg {
-  color: var(--accent);
-  flex-shrink: 0;
+.flow-edit-summary > div {
+  min-width: 0;
 }
-.flow-edit-summary strong {
-  display: block;
-  font-size: 17px;
+.flow-edit-summary .flow-step-art {
+  color: color-mix(in srgb, var(--lane-color) 66%, var(--text));
+}
+.flow-edit-summary p,
+.flow-edit-summary h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .flow-edit-summary p {
   color: var(--muted);
   font-size: 13px;
-  margin-top: 5px;
-  overflow-wrap: anywhere;
+  margin: 3px 0 0;
 }
 .flow-edit-arrange {
   display: flex;
@@ -430,9 +451,6 @@
 }
 .flow-designer [data-presentation="flow-step"] .dashboard-settings-heading h2 {
   margin: 0;
-}
-[data-presentation="flow-step"] .flow-edit-summary {
-  border-radius: 12px;
 }
 .dashboard-settings-dialog[data-presentation="flow-step"] .flow-form-section {
   padding: 0 0 20px;

@@ -7,6 +7,7 @@ import {
   Droplets,
   Fan,
   LockKeyhole,
+  MousePointerClick,
   Plug,
   ShieldCheck,
   Sparkles,
@@ -17,10 +18,12 @@ import { lightIcon } from "../LightAppearance";
 import { mediaIcon } from "../MediaIcons";
 import type { Control } from "../types";
 import { RobotVacuumIcon } from "./RobotVacuumIcon";
+import { isPressButton } from "./buttonCardModel";
 
 /** Shared by dashboard cards, the device inventory and device details. */
 export function deviceAppearance(c: Control) {
   const dc = c.attributes.device_class;
+  if (isPressButton(c)) return { Icon: MousePointerClick, tone: "neutral" };
   if (c.domain === "sensor" && dc === "battery")
     return { Icon: Battery, tone: "energy" };
   if (c.domain === "light") return { Icon: lightIcon(c), tone: "light" };

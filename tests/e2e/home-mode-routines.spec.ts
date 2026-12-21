@@ -214,7 +214,10 @@ test("existing routine can be selected by name without creating or running anoth
     .click();
   const picker = page.getByRole("dialog", { name: "Velg rutine", exact: true });
   await picker.getByRole("textbox").fill(existing.name);
-  await picker.getByRole("button", { name: new RegExp(existing.name) }).click();
+  await picker
+    .getByRole("button")
+    .filter({ has: page.getByText(existing.name, { exact: true }) })
+    .click();
   await choice
     .getByRole("button", { name: "Bruk i Hjemme-modus", exact: true })
     .click();
@@ -503,4 +506,62 @@ test("device actions and an existing scene can be combined in the routine guide"
   expect(prefs.mode_scenes.away).toEqual([id]);
   expect(seen.scenes).toBe(1);
   expect(seen.runs + seen.commands).toBe(0);
+});
+
+test("a fifth routine can be added, renamed, run and removed without deleting its scene", async ({
+  page,
+}) => {
+  const { headers } = await setup(page);
+  const scene = await addRegularScene(page, headers, "Filmlys");
+  await page.reload();
+  const seen = writes(page);
+  await modeButton(page, "Natt");
+  const card = page
+    .getByRole("navigation", { name: "Hjemmemoduser" })
+    .locator("..");
+  const button = (name: string) =>
+    card.getByRole("button", { name, exact: true });
+  await button("Legg til rutine").click();
+  const chooser = page.getByRole("dialog", {
+    name: "Legg til rutine",
+    exact: true,
+  });
+  const useScenes = chooser.getByRole("button", { name: /Bruk scener/ });
+  await expect(useScenes).toBeDisabled();
+  await chooser.getByLabel("Rutinenavn").fill("Filmkveld");
+  await useScenes.click();
+  await chooser.getByLabel("Legg til scene i Filmkveld").selectOption(scene);
+  await chooser.getByRole("button", { name: "Lagre rutine" }).click();
+  await expect(chooser).not.toBeVisible();
+  await expect(button("Filmkveld: Kjør rutine")).toBeVisible();
+  await button("Velg rutiner").click();
+  const settings = page
+    .getByRole("dialog", { name: "Rutiner", exact: true })
+    .filter({ has: page.getByRole("button", { name: "Ferdig", exact: true }) });
+  await settings
+    .getByRole("button", { name: "Gi «Filmkveld» nytt navn" })
+    .click();
+  await settings.getByLabel("Rutinenavn").fill("Kino i stua");
+  await settings.getByRole("button", { name: "Lagre navn" }).click();
+  await expect(settings.getByLabel("Rutine for Kino i stua")).toHaveValue(
+    scene,
+  );
+  expect(seen.scenes + seen.commands + seen.runs + seen.layouts).toBe(0);
+  await page.reload();
+  await modeButton(page, "Natt");
+  if (await button("Neste rutiner").isVisible())
+    await button("Neste rutiner").click();
+  page.once("dialog", (d) => d.accept());
+  await button("Kino i stua: Kjør rutine").click();
+  await expect.poll(() => seen.runs).toBe(1);
+  await button("Velg rutiner").click();
+  page.once("dialog", (d) => d.accept());
+  await settings
+    .getByRole("button", { name: "Fjern rutinen «Kino i stua»" })
+    .click();
+  await expect(settings.getByLabel("Rutine for Kino i stua")).toHaveCount(0);
+  const saved = await (await page.request.get("/api/home/preferences")).json();
+  expect(saved.routines).toHaveLength(4);
+  const home = await (await page.request.get("/api/home")).json();
+  expect(home.controls.some((c: any) => c.id === scene)).toBe(true);
 });

@@ -14,6 +14,7 @@ import {
   House,
   LoaderCircle,
   LockKeyhole,
+  MousePointerClick,
   Pause,
   Play,
   Sparkles,
@@ -25,6 +26,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { deviceAppearance } from "./deviceAppearance";
+import { isPressButton, needsConfirmation } from "./buttonCardModel";
 import { api } from "../api";
 import { controlState } from "../controlState";
 import { Thermostat, ThermostatModeIcon } from "../Thermostat";
@@ -51,13 +53,6 @@ import {
 
 const number = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
-const requiresConfirmation = new Set([
-  "lock",
-  "unlock",
-  "open_cover",
-  "close_cover",
-  "activate",
-]);
 function EquipmentMeasurement({ c, lang }: { c: Control; lang: string }) {
   const parts = measurementParts(c, lang);
   if (!parts) return <>—</>;
@@ -250,6 +245,7 @@ function HarmonyDevice({
     stop_cover: t("Stopp", "Stop"),
     close_cover: t("Lukk", "Close"),
     activate: t("Aktiver", "Activate"),
+    press: t("Trykk", "Press"),
     media_play: t("Spill av", "Play"),
     media_pause: t("Pause", "Pause"),
     start: t("Start rengjøring", "Start cleaning"),
@@ -315,8 +311,7 @@ function HarmonyDevice({
   }
   function request(action: string) {
     if (disabled || !actions.includes(action)) return;
-    if (requiresConfirmation.has(action))
-      confirm({ action, label: labels[action] });
+    if (needsConfirmation(action)) confirm({ action, label: labels[action] });
     else void send(action);
   }
   function actionButton(action: string, ActionIcon: typeof Play) {
@@ -687,6 +682,7 @@ function HarmonyDevice({
           )}
           {["scene", "script"].includes(c.domain) &&
             actionButton("activate", Sparkles)}
+          {isPressButton(c) && actionButton("press", MousePointerClick)}
         </div>
       </div>
       {!canControl && (
@@ -713,10 +709,12 @@ function HarmonyDevice({
                     "Dette endrer tilgangen til hjemmet ditt.",
                     "This changes access to your home.",
                   )
-                : t(
-                    "Dette kjører den valgte rutinen i hjemmet.",
-                    "This runs the selected routine in your home.",
-                  )}
+                : isPressButton(c)
+                  ? c.entity_id
+                  : t(
+                      "Dette kjører den valgte rutinen i hjemmet.",
+                      "This runs the selected routine in your home.",
+                    )}
           </p>
           <div className="harmony-confirm-actions">
             <button onClick={() => confirm(null)}>

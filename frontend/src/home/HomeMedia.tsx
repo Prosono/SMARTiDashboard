@@ -1,4 +1,10 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Camera, Maximize, Play, Square, RefreshCw } from "lucide-react";
 import type { Control, Home } from "../types";
 import { remoteHome } from "../remoteConsole";
@@ -7,9 +13,9 @@ import { CardIcon, CardTitle } from "./CardPresentation";
 import { CardDeviceMetadata } from "./CardDeviceMetadata";
 import { InSettingsDialog } from "./SettingsDialog";
 import "./homeMedia.css";
-import { CardLivePreview } from "./CardLivePreview";
+import { CardCamera, CardLivePreview } from "./CardLivePreview";
 import {
-  cameraPlayback,
+  CameraHandoff,
   type CameraIssue,
   type CameraState,
 } from "./cameraPlayback";
@@ -32,14 +38,16 @@ export function CameraCard({
   const [issue, setIssue] = useState<CameraIssue>("unavailable");
   const t = (nb: string, en: string) => (lang === "en" ? en : nb);
   const container = useRef<HTMLElement>(null),
+    host = useRef<HTMLDivElement>(null),
     video = useRef<HTMLVideoElement>(null);
-  const [visible, setVisible] = useState(false),
+  const camera = useContext(CardCamera);
+  const [visible, setVisible] = useState(inDialog),
     [foreground, setForeground] = useState(!document.hidden);
   const remote = remoteHome();
   const [paused, setPaused] = useState(remote && !inDialog),
     [attempt, retry] = useState(0);
   const [status, setStatus] = useState<CameraState>("idle");
-  const available = !offline && usable(c),
+  const available = !offline && home.connected && usable(c),
     active = available && visible && foreground && !paused && previewEnabled;
   useEffect(() => {
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -60,14 +68,25 @@ export function CameraCard({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
-  useEffect(() => {
-    const element = video.current;
-    if (!active || !element) {
+  const videoLabel = `${t("Livekamera", "Live camera")}: ${c.name}`;
+  useLayoutEffect(() => {
+    if (!active || !host.current) {
       setStatus("idle");
       return;
     }
-    return cameraPlayback(element, c.id, setStatus, setIssue);
-  }, [active, c.id, attempt]);
+    const feed =
+      camera?.current?.id === c.id ? camera.current : new CameraHandoff(c.id);
+    if (camera) camera.current = null;
+    video.current = feed.video;
+    feed.attach(host.current, { status: setStatus, issue: setIssue });
+    return () => {
+      video.current = null;
+      feed.release(camera);
+    };
+  }, [active, c.id, attempt, camera]);
+  useLayoutEffect(() => {
+    video.current?.setAttribute("aria-label", videoLabel);
+  }, [active, c.id, attempt, videoLabel]);
   const label = !available
     ? t("Utilgjengelig", "Unavailable")
     : status === "playing"
@@ -83,14 +102,7 @@ export function CameraCard({
       className={`home-camera home-media-camera camera-live-card ${compact ? "camera-compact" : ""}`}
     >
       <div className="camera-live-preview">
-        <video
-          ref={video}
-          muted
-          playsInline
-          autoPlay
-          controls={active}
-          aria-label={`${t("Livekamera", "Live camera")}: ${c.name}`}
-        />
+        <div ref={host} />
         <span className="camera-state">
           <i className={status === "playing" ? "available" : ""} />
           {label}
@@ -150,7 +162,12 @@ export function CameraCard({
             <CardIcon optional fallback={Camera} size={20} />
             <CardTitle>{c.name}</CardTitle>
           </strong>
-          <CardDeviceMetadata control={c} home={home} lang={lang} available={available && home.connected} />
+          <CardDeviceMetadata
+            control={c}
+            home={home}
+            lang={lang}
+            available={available && home.connected}
+          />
           <small>
             {t("Livevideo · noe forsinkelse", "Live video · some delay")}
           </small>

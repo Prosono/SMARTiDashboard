@@ -142,6 +142,8 @@ class Demo(HomeAssistant):
                 }[action]
             elif action == "set_fan_speed":
                 state["attributes"]["fan_speed"] = value
+        elif action == "press":
+            state["state"] = datetime.now(UTC).isoformat()
         elif action in {"turn_on", "turn_off"}:
             state["state"] = "on" if action == "turn_on" else "off"
         elif action == "set_brightness":

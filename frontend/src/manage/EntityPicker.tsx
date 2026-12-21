@@ -2,6 +2,7 @@ import { entityState } from "./entityWords";
 import { useRef, useState } from "react";
 import {
   Search,
+  Plus,
   DoorOpen,
   Activity,
   Thermometer,
@@ -25,6 +26,7 @@ export function EntityPicker({
   label,
   placeholder,
   emptyTitle,
+  addLabel,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -34,6 +36,7 @@ export function EntityPicker({
   label: string;
   placeholder?: string;
   emptyTitle?: string;
+  addLabel?: string;
 }) {
   const t = (nb: string, en: string) => words(lang, nb, en);
   const dialog = useRef<HTMLDialogElement>(null),
@@ -63,7 +66,10 @@ export function EntityPicker({
   const selectedId = control(value)?.entity_id || value;
   const selected = choices.find((c) => c.entity_id === value) || control(value);
   const Icon = icon(value);
-  const visible = choices.filter(
+  // Do not build the hidden list of every device during each slider input.
+  const [open, setOpen] = useState(false);
+  const items = open ? choices : [];
+  const visible = items.filter(
     (c) =>
       (area === "*" || (control(c.entity_id)?.area_id || "none") === area) &&
       (c.name + " " + room(c.entity_id))
@@ -71,7 +77,7 @@ export function EntityPicker({
         .includes(search.toLocaleLowerCase()),
   );
   const areas = [
-    ...new Set(choices.map((c) => control(c.entity_id)?.area_id || "none")),
+    ...new Set(items.map((c) => control(c.entity_id)?.area_id || "none")),
   ];
   function close() {
     dialog.current?.close();
@@ -81,40 +87,51 @@ export function EntityPicker({
     <div className="entity-picker">
       <button
         ref={opener}
-        className="entity-picker-opener"
+        className={addLabel ? "flow-add-inline" : "entity-picker-opener"}
         type="button"
         aria-label={label}
         aria-haspopup="dialog"
         onClick={() => {
           setSearch("");
           setArea("*");
+          setOpen(true);
           dialog.current?.showModal();
         }}
       >
-        {control(value) ? (
-          <DeviceArtwork c={control(value)!} size={40} />
+        {addLabel ? (
+          <>
+            <Plus size={17} />
+            {addLabel}
+          </>
         ) : (
-          <Icon size={24} />
+          <>
+            {control(value) ? (
+              <DeviceArtwork c={control(value)!} size={40} />
+            ) : (
+              <Icon size={24} />
+            )}
+            <span>
+              <strong>
+                {selected?.name ||
+                  value ||
+                  placeholder ||
+                  t("Velg enhet", "Choose device")}
+              </strong>
+              <small>
+                {value
+                  ? room(value)
+                  : t("Finn etter rom eller navn", "Find by room or name")}
+              </small>
+            </span>
+            <ChevronRight size={18} />
+          </>
         )}
-        <span>
-          <strong>
-            {selected?.name ||
-              value ||
-              placeholder ||
-              t("Velg enhet", "Choose device")}
-          </strong>
-          <small>
-            {value
-              ? room(value)
-              : t("Finn etter rom eller navn", "Find by room or name")}
-          </small>
-        </span>
-        <ChevronRight size={18} />
       </button>
       <dialog
         ref={dialog}
         className="entity-dialog"
         aria-label={label}
+        onClose={() => setOpen(false)}
         onCancel={() => opener.current?.focus()}
         onClick={(e) => {
           if (e.target === dialog.current) close();

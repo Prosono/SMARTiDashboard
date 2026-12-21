@@ -7,7 +7,9 @@ test.beforeEach(async ({ page }) => {
     .getByLabel("Passord", { exact: true })
     .fill("test-password-not-for-live");
   await page.getByRole("button", { name: "Logg inn", exact: true }).click();
-  await expect(page.locator(".home-welcome h1")).toBeVisible();
+  await expect(
+    page.getByRole("tab", { name: "Oversikt", exact: true }),
+  ).toBeVisible();
 });
 test("daily journey, persisted favorite, command and room filter", async ({
   page,
@@ -147,10 +149,10 @@ test("capability profiles, cameras on demand, missing data and large homes", asy
   };
   await page.route("**/api/home", (route) => route.fulfill({ json: profile }));
   await page.reload();
-  await expect(page.locator(".home-welcome")).toBeVisible();
-  await expect(page.locator("#home-security")).toHaveCount(0);
+  await expect(page.locator(".home-overview")).toBeVisible();
+  await expect(page.locator(".security-overview")).toHaveCount(0);
   await expect(page.locator("#home-energy")).toHaveCount(0);
-  await expect(page.locator(".home-cameras")).toHaveCount(0);
+  await expect(page.locator(".camera-live-card")).toHaveCount(0);
   profile = {
     ...profile,
     controls: [
@@ -176,6 +178,46 @@ test("capability profiles, cameras on demand, missing data and large homes", asy
       },
     }),
   );
+  // The meter and EV panel is optional in the new dashboard.
+  await page.route("**/api/home/energy/platform/setup", (route) =>
+    route.fulfill({
+      json: {
+        config: {
+          country: "NO",
+          area: "NO1",
+          company: "elvia",
+          segment: "husholdning",
+          contract: "spot",
+          scheme: "stromstotte",
+          cloud_history: false,
+          equipment: { solar: false, ev: true, battery: false },
+          meters: [],
+          power_entity: "sensor.Power",
+        },
+        can_edit: true,
+        country: "NO",
+        companies: [],
+        sensors: [],
+        tariff_source: {
+          url: "https://example.com/tariff",
+          updated: "2026-10-20",
+        },
+      },
+    }),
+  );
+  await page.route("**/api/home/layout/energy_control*", (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        items: [{ id: "energy:meters", x: 0, y: 0, w: 3, h: 3 }],
+      },
+    }),
+  );
+  const phone = page.getByRole("button", {
+    name: "Åpne kamera: Front",
+    exact: true,
+  });
+  const small = page.viewportSize()!.width <= 650;
   let cameraRequests = 0;
   await page.route("**/api/home/camera/**", (route) => {
     cameraRequests++;
@@ -183,14 +225,28 @@ test("capability profiles, cameras on demand, missing data and large homes", asy
   });
   await page.reload();
   await page.getByRole("tab", { name: "Energi", exact: true }).click();
+  await expect(page.locator(".energy-control")).toBeVisible();
+  if (small)
+    await page.getByRole("button", { name: /Flere energikort/ }).click();
+  if (small)
+    await page
+      .getByRole("button", { name: /Målere og kjøretøy/ })
+      .first()
+      .click();
   await expect(page.locator("#home-energy")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Elbil & lader", exact: true }),
   ).toBeVisible();
+  if (small) await page.keyboard.press("Escape");
   expect(cameraRequests).toBe(0);
   await page.getByRole("tab", { name: "Sikkerhet", exact: true }).click();
-  await expect(page.locator("#home-security")).toContainText("Lock");
-  await page.locator(".home-cameras").scrollIntoViewIfNeeded();
+  await expect(page.locator(".security-overview")).toContainText("Lock");
+  if (small) {
+    await expect(phone).toBeVisible();
+    expect(cameraRequests).toBe(0);
+    await phone.click();
+  }
+  await page.locator(".camera-live-card").scrollIntoViewIfNeeded();
   await expect(
     page.getByText("Strømmen kunne ikke startes", { exact: true }),
   ).toBeVisible();
@@ -198,10 +254,11 @@ test("capability profiles, cameras on demand, missing data and large homes", asy
   expect(cameraRequests).toBeGreaterThanOrEqual(1);
   profile = { ...profile, connected: false };
   await page.reload();
-  await expect(page.locator(".home-welcome")).toContainText(
-    "venter på ferske data",
+  await expect(page.locator(".home-overview")).toContainText(
+    "Hjemmet er frakoblet",
   );
   await page.getByRole("tab", { name: "Sikkerhet", exact: true }).click();
+  if (small) await phone.click();
   await expect(
     page.getByRole("button", { name: "Stopp live: Front", exact: true }),
   ).toBeDisabled();
@@ -213,7 +270,7 @@ test("capability profiles, cameras on demand, missing data and large homes", asy
     ),
   };
   await page.reload();
-  await expect(page.locator(".home-welcome")).toBeVisible();
+  await expect(page.locator(".home-overview")).toBeVisible();
   expect(await page.locator(".device").count()).toBeLessThan(20);
   await page.setViewportSize({ width: 834, height: 1112 });
   await page.screenshot({
@@ -235,6 +292,13 @@ test("room photo and explicitly configured home mode work without automatic exec
   page.on("request", (r) => {
     if (r.url().includes("/modes/night/run")) runs++;
   });
+  // The shared room photo editor is accessed from the tablet / desktop toolbar.
+  const original = page.viewportSize()!;
+  if (original.width < 960)
+    await page.setViewportSize({ width: 1024, height: 900 });
+  await page
+    .getByRole("button", { name: "Rediger oppsett", exact: true })
+    .click();
   await page.getByRole("button", { name: "Tilpass Hjem", exact: true }).click();
   const photo = await page.screenshot({
     clip: { x: 0, y: 0, width: 16, height: 16 },
@@ -249,7 +313,10 @@ test("room photo and explicitly configured home mode work without automatic exec
           .kitchen,
     )
     .toBe(true);
-  await page.getByText("Hjemme, Borte, Natt og Ferie", { exact: true }).click();
+  await page
+    .locator(".home-preferences summary")
+    .filter({ hasText: /^Rutiner$/ })
+    .click();
   await page
     .getByLabel("Rutine for Natt", { exact: true })
     .selectOption("demo-automation.evening");
@@ -262,6 +329,8 @@ test("room photo and explicitly configured home mode work without automatic exec
     .toBe("demo-automation.evening");
   expect(runs).toBe(0);
   await page.getByRole("button", { name: "Ferdig", exact: true }).click();
+  await page.getByRole("button", { name: "Avbryt", exact: true }).click();
+  await page.setViewportSize(original);
   page.once("dialog", (d) => d.dismiss());
   await page
     .getByRole("navigation", { name: "Hjemmemoduser" })

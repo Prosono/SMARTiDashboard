@@ -1,5 +1,6 @@
 import type { Control } from "../types";
 import type { CardConfig } from "./homeGridModel";
+import { isPressButton } from "./buttonCardModel";
 
 export type CardTone =
   | "lighting"
@@ -28,7 +29,11 @@ function controlTone(control: Control): CardTone {
   const kind = String(attributes.device_class || ""),
     unit = String(attributes.unit_of_measurement || "");
   if (domain === "media_player") return "media";
-  if (["scene", "script", "automation"].includes(domain)) return "plum";
+  if (
+    isPressButton(control) ||
+    ["scene", "script", "automation"].includes(domain)
+  )
+    return "plum";
   if (domain === "light") return "lighting";
   if (
     ["switch", "input_boolean"].includes(domain) ||

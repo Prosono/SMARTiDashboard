@@ -50,6 +50,8 @@ export type SimulationResult = {
 };
 export type SimulationFrame = {
   nodes: Record<string, SimStatus>;
+  /** Latest played status at each exact path, including nested branch cards. */
+  steps: Record<string, SimStatus>;
   activeNode: string | null;
   visited: Set<string>;
 };
@@ -554,13 +556,23 @@ export function simulateFlow(
       yield* sequence(row.sequence, [...path, "sequence"]);
     } else if (Object.hasOwn(row, "if") && known(["if", "then", "else"])) {
       const ok = checks(row.if, [...path, "if"]);
-      description = ok
-        ? t("Ja-grenen ble valgt", "Then branch chosen")
-        : t("Ellers-grenen ble valgt", "Else branch chosen");
-      yield* sequence(ok ? row.then : row.else, [
-        ...path,
-        ok ? "then" : "else",
-      ]);
+      const branch = ok ? "then" : "else";
+      if (list(row[branch]).length) {
+        description = ok
+          ? t("Ja-grenen ble valgt", "Then branch chosen")
+          : t("Nei-grenen ble valgt", "Else branch chosen");
+        yield* sequence(row[branch], [...path, branch]);
+      } else {
+        description = ok
+          ? t(
+              "Kravene er oppfylt. Ingen steg i ja-grenen.",
+              "Conditions met. No steps in the then branch.",
+            )
+          : t(
+              "Kravene er ikke oppfylt. Ingen steg i nei-grenen.",
+              "Conditions not met. No steps in the else branch.",
+            );
+      }
     } else if (Array.isArray(row.choose) && known(["choose", "default"])) {
       let chosen = -1;
       for (let i = 0; i < row.choose.length; i++)
@@ -570,19 +582,29 @@ export function simulateFlow(
           chosen = i;
           break;
         }
-      description =
-        chosen < 0
-          ? t("Standardgrenen ble valgt", "Default branch chosen")
-          : t(
-              `Alternativ ${chosen + 1} ble valgt`,
-              `Option ${chosen + 1} chosen`,
-            );
-      yield* sequence(
-        chosen < 0 ? row.default : row.choose[chosen].sequence,
-        chosen < 0
-          ? [...path, "default"]
-          : [...path, "choose", chosen, "sequence"],
-      );
+      if (chosen >= 0) {
+        const option = row.choose[chosen];
+        const label = typeof option.alias === "string" && option.alias.trim();
+        description = t(
+          `Alternativ ${chosen + 1} ble valgt`,
+          `Option ${chosen + 1} chosen`,
+        );
+        if (label) description += ` · ${label}`;
+        yield* sequence(option.sequence, [
+          ...path,
+          "choose",
+          chosen,
+          "sequence",
+        ]);
+      } else if (list(row.default).length) {
+        description = t("Standardgrenen ble valgt", "Default branch chosen");
+        yield* sequence(row.default, [...path, "default"]);
+      } else {
+        description = t(
+          "Ingen treff. Fortsetter etter valget.",
+          "No match. Continuing after the choice.",
+        );
+      }
     } else if (
       record(row.repeat) &&
       known(["repeat"]) &&
@@ -1068,6 +1090,7 @@ function serviceEffects(
     turn_on: [
       "brightness_pct",
       "brightness",
+      "effect",
       "rgb_color",
       "hs_color",
       "color_temp_kelvin",
@@ -1159,6 +1182,16 @@ function serviceEffects(
           : name === "turn_on"
             ? "on"
             : "off";
+      if (data.effect !== undefined) {
+        if (
+          domain !== "light" ||
+          typeof data.effect !== "string" ||
+          !Array.isArray(attrs.effect_list) ||
+          !attrs.effect_list.includes(data.effect)
+        )
+          return null;
+        attrs.effect = data.effect;
+      }
       if (data.brightness_pct !== undefined) {
         if (
           domain !== "light" ||
@@ -1286,12 +1319,21 @@ export function simulationFrame(
   cursor: number,
 ): SimulationFrame {
   const nodes: Record<string, SimStatus> = {},
+    steps: Record<string, SimStatus> = {},
     visited = new Set<string>();
   let activeNode: string | null = null;
   for (const event of events.slice(0, cursor)) {
     if (event.path.length < 2) continue;
     const root = simulationPath(event.path.slice(0, 2));
     visited.add(root);
+    steps[simulationPath(event.path)] = event.status;
+    if (event.status === "blocked" || event.status === "stopped") {
+      // A nested interruption also ends the enclosing cards' running state.
+      for (let i = 2; i < event.path.length; i++) {
+        const parent = simulationPath(event.path.slice(0, i));
+        if (steps[parent] === "running") steps[parent] = event.status;
+      }
+    }
     if (
       event.path.length === 2 ||
       ["blocked", "stopped"].includes(event.status)
@@ -1304,5 +1346,5 @@ export function simulationFrame(
     )
       activeNode = null;
   }
-  return { nodes, activeNode, visited };
+  return { nodes, steps, activeNode, visited };
 }

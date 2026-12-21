@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import math
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Annotated, Literal, get_args
@@ -11,7 +12,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from .access import all_views, visible
 from .ha import HAError
@@ -40,12 +41,29 @@ class RoomViewPreferences(BaseModel):
 
 
 ModeControlId = Annotated[str, Field(min_length=1, max_length=200)]
+ModeName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$")
+]
+DEFAULT_MODES = ("home", "away", "night", "holiday")
+
+
+class RoutineTitle(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: ModeName
 
 
 class ModeBinding(BaseModel):
     model_config = {"extra": "forbid"}
     control_id: ModeControlId | None = None
     scene_ids: list[ModeControlId] = Field(default_factory=list, max_length=15)
+    name: ModeName | None = None
+
+
+class NewRoutine(ModeBinding):
+    # Stable across retries, independent of the name or the underlying HA entity.
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: ModeName
+    control_id: ModeControlId
 
 
 class Confirmation(BaseModel):
@@ -110,11 +128,34 @@ LayoutPage = Literal[
 LayoutSurface = Literal["desktop", "mobile"]
 
 
+BUTTON_ACTIONS = {
+    "button": {"press"},
+    "input_button": {"press"},
+    "scene": {"activate"},
+    "script": {"activate"},
+    "light": {"toggle", "turn_on", "turn_off"},
+    "switch": {"toggle", "turn_on", "turn_off"},
+    "cover": {"open_cover", "stop_cover", "close_cover"},
+    "lock": {"lock", "unlock"},
+    "media_player": {
+        "media_play",
+        "media_pause",
+        "media_stop",
+        "media_previous_track",
+        "media_next_track",
+        "turn_on",
+        "turn_off",
+    },
+    "vacuum": {"start", "pause", "return_to_base", "stop", "locate", "clean_spot", "turn_on", "turn_off"},
+}
+
+
 class CardConfig(BaseModel):
     model_config = {"extra": "forbid", "strict": True}
-    type: Literal["auto", "compact", "picture", "graph", "clock", "horizon", "daylight", "moon", "date"] = (
-        "auto"
-    )
+    type: Literal[
+        "auto", "compact", "button", "picture", "graph", "clock", "horizon", "daylight", "moon", "date"
+    ] = "auto"
+    button_action: str | None = None
     title: str = Field(default="", max_length=80)
     icon: Literal[
         "auto",
@@ -229,6 +270,12 @@ class CardConfig(BaseModel):
             raise ValueError("Duplicate data sources")
         if self.type != "graph" and len(self.sources) > 1:
             raise ValueError("Only graphs support several data sources")
+        if self.type == "button":
+            domain = self.sources[0].partition(".")[0]
+            if self.button_action not in BUTTON_ACTIONS.get(domain, ()):
+                raise ValueError("Choose an action supported by this button source")
+        elif self.button_action is not None:
+            raise ValueError("Button actions require a button card")
         return self
 
 
@@ -408,9 +455,34 @@ def home_router(store, user, ha, settings):
             headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
         )
 
+    def read_routines(db):
+        # Keep the original mode IDs and bindings. The ordered name map also records
+        # removed defaults. An explicitly empty list must survive the next reload.
+        data = {
+            key: json.loads(value)
+            for key, value in db.execute(
+                "SELECT key,value FROM settings WHERE key IN ('home_mode_names','home_modes')"
+            )
+        }
+        return data.get("home_mode_names", dict.fromkeys(DEFAULT_MODES)), data.get("home_modes", {})
+
+    @contextmanager
+    def edit_routines(mode=None):
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            names, modes = read_routines(db)
+            if mode is not None and mode not in names:
+                raise HTTPException(404, "routine_not_found")
+            yield names, modes
+            db.executemany(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)",
+                [("home_mode_names", json.dumps(names)), ("home_modes", json.dumps(modes))],
+            )
+
     @router.get("/preferences")
     async def preferences(current=Depends(user)):
         with store.connect() as db:
+            names, modes = read_routines(db) if all_views(current) else ({}, {})
             images = {
                 row[0][11:]: bool(row[1])
                 for row in db.execute("SELECT key,length(value) FROM settings WHERE key LIKE 'room_image:%'")
@@ -422,10 +494,10 @@ def home_router(store, user, ha, settings):
         pref["cameras"] = [id for id in pref["cameras"] if id in allowed]
         if pref.get("energy") not in allowed:
             pref["energy"] = None
-        modes = json.loads(store.get("home_modes", "{}")) if all_views(current) else {}
         actions = {mode: mode_targets(binding) for mode, binding in modes.items()}
         return {
             **pref,
+            "routines": [{"id": mode, "name": name} for mode, name in names.items()],
             "modes": {mode: ids[0] if ids else None for mode, ids in actions.items()},
             "mode_scenes": {mode: ids[1:] for mode, ids in actions.items() if len(ids) > 1},
             "images": {id: images.get(id, False) for id in ha.areas},
@@ -489,33 +561,58 @@ def home_router(store, user, ha, settings):
             targets.append(c)
         return targets
 
-    @router.put("/modes/{mode}")
-    async def bind_mode(
-        mode: Literal["home", "away", "night", "holiday"], body: ModeBinding, current=Depends(user)
-    ):
-        admin(current)
+    def mode_binding(body: ModeBinding):
         if not body.control_id and body.scene_ids:
             raise HTTPException(422, "invalid_mode")
         ids = [c.id for c in mode_controls([body.control_id, *body.scene_ids])] if body.control_id else []
-        # Read and write under one transaction to preserve concurrent edits to other modes.
-        with store.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value FROM settings WHERE key='home_modes'").fetchone()
-            modes = json.loads(row[0]) if row else {}
-            modes[mode] = ids if len(ids) > 1 else ids[0] if ids else None
-            db.execute("INSERT OR REPLACE INTO settings VALUES ('home_modes',?)", (json.dumps(modes),))
+        return ids if len(ids) > 1 else ids[0] if ids else None
+
+    @router.post("/modes")
+    async def create_routine(body: NewRoutine, current=Depends(user)):
+        admin(current)
+        binding = mode_binding(body)
+        with edit_routines() as (names, modes):
+            if body.id in names and (names[body.id] != body.name or modes.get(body.id) != binding):
+                raise HTTPException(409, "mode_changed")
+            names[body.id] = body.name
+            modes[body.id] = binding
+        return {"saved": True, "id": body.id}
+
+    @router.patch("/modes/{mode}")
+    async def rename_routine(mode: str, body: RoutineTitle, current=Depends(user)):
+        admin(current)
+        with edit_routines(mode) as (names, _):
+            names[mode] = body.name
+        return {"saved": True}
+
+    @router.delete("/modes/{mode}")
+    async def remove_routine(mode: str, current=Depends(user)):
+        admin(current)
+        with edit_routines(mode) as (names, modes):
+            del names[mode]
+            modes.pop(mode, None)
+        return {"saved": True}
+
+    @router.put("/modes/{mode}")
+    async def bind_mode(mode: str, body: ModeBinding, current=Depends(user)):
+        admin(current)
+        binding = mode_binding(body)
+        with edit_routines(mode) as (names, modes):
+            if body.name is not None:
+                names[mode] = body.name
+            modes[mode] = binding
         return {"saved": True}
 
     @router.post("/modes/{mode}/run")
-    async def run_mode(
-        mode: Literal["home", "away", "night", "holiday"], body: Confirmation, current=Depends(user)
-    ):
+    async def run_mode(mode: str, body: Confirmation, current=Depends(user)):
         ids = mode_targets(json.loads(store.get("home_modes", "{}")).get(mode))
         if not ids:
             raise HTTPException(409, "mode_not_configured")
         # Older clients can only show and confirm a single action. Do not run
         # additional scenes unseen, or a different list changed by another user.
-        if body.target_ids != ids and (body.target_ids is not None or len(ids) > 1):
+        if body.target_ids != ids and (
+            body.target_ids is not None or len(ids) > 1 or mode not in DEFAULT_MODES
+        ):
             raise HTTPException(409, "mode_changed")
         targets = mode_controls(ids)
         if not ha.connected or any(c.availability != "available" for c in targets):

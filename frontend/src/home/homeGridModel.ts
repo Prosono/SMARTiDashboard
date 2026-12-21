@@ -1,6 +1,9 @@
+import type { ButtonAction } from "./buttonCardModel";
+
 export type CardConfig = {
   type:
     | "auto"
+    | "button"
     | "compact"
     | "picture"
     | "graph"
@@ -13,6 +16,7 @@ export type CardConfig = {
   icon: string;
   image: string;
   sources: string[];
+  button_action?: ButtonAction;
   period: "6" | "24" | "168";
   clock_style?: "digital" | "analog" | "orbital";
   show_seconds?: boolean;

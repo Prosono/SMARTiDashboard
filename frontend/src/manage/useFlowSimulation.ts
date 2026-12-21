@@ -122,9 +122,9 @@ export function useFlowSimulation(
   const seekNode = useCallback(
     (path: FlowPath) => {
       if (!result) return;
-      const key = simulationPath(path.slice(0, 2));
+      const key = simulationPath(path);
       const index = result.events.findIndex(
-        (e) => simulationPath(e.path.slice(0, 2)) === key,
+        (e) => simulationPath(e.path) === key,
       );
       if (index >= 0) {
         setPlaying(false);

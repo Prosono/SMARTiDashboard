@@ -913,7 +913,16 @@ def create_app(
                 raise HTTPException(403, "permission_denied")
         if control.domain == "automation" and current["role"] != "admin":
             raise HTTPException(403, "admin_required")
-        if body.action in {"activate", "lock", "unlock", "open_cover", "close_cover"} and not body.confirmed:
+        if control.domain in {"button", "input_button"} and not controllable(current, control):
+            raise HTTPException(403, "permission_denied")
+        if not body.confirmed and body.action in {
+            "activate",
+            "press",
+            "lock",
+            "unlock",
+            "open_cover",
+            "close_cover",
+        }:
             raise HTTPException(422, "confirmation_required")
         capability = next((c for c in control.capabilities if body.action in c.actions), None)
         if not capability:

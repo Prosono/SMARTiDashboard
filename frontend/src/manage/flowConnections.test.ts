@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { planConnection } from "./flowConnections";
 import { canvasModel } from "./flowCanvasModel";
+import { createSimulationScenario, simulateFlow } from "./flowSimulation";
+import type { Home } from "../types";
 const id = (kind: string, index: number) => JSON.stringify([kind, index]);
 const fixture = () => ({
   triggers: [{ trigger: "time", at: "20:00:00" }],
@@ -28,7 +30,15 @@ describe("real canvas connections", () => {
     const graph = canvasModel(config, "nb");
     for (const source of graph.nodes)
       for (const target of graph.nodes)
-        for (const mode of ["sequence", "parallel"] as const)
+        for (const mode of [
+          "sequence",
+          "parallel",
+          "any",
+          "all",
+          "event",
+          "then",
+          "else",
+        ] as const)
           expect(
             planConnection(config, source.id, target.id, mode, "nb", graph),
           ).toEqual(planConnection(config, source.id, target.id, mode, "nb"));
@@ -244,4 +254,270 @@ describe("real canvas connections", () => {
       ).ok,
     ).toBe(false);
   });
+});
+
+describe("native event and condition links", () => {
+  const morning = { trigger: "time", at: "07:00:00" };
+  const evening = { platform: "time", at: "19:00:00" };
+  const afterSix = { condition: "time", after: "18:00:00", alias: "After six" };
+  const beforeNoon = { condition: "time", before: "12:00:00" };
+  const weekday = { condition: "time", weekday: ["mon"] };
+  const first = { alias: "First", delay: 1 };
+  const second = { alias: "Second", delay: 2 };
+  const third = { alias: "Third", delay: 3 };
+  const flow = {
+    triggers: [morning, evening],
+    conditions: [afterSix, weekday, beforeNoon],
+    actions: [first, second, third],
+  };
+  const action = (i: number) => id("actions", i);
+  const check = (i: number) => id("conditions", i);
+  const trigger = (i: number) => id("triggers", i);
+  const run = (config: Record<string, any>, index: number) => {
+    const home = { controls: [] } as unknown as Home;
+    const s = createSimulationScenario(
+      config,
+      home,
+      new Date(2026, 10, 9, index ? 19 : 7),
+    );
+    return simulateFlow(config, home, { ...s, triggerIndex: index });
+  };
+
+  it.each(["any", "all"] as const)(
+    "groups requirements with %s while retaining the remaining checks",
+    (mode) => {
+      const before = structuredClone(flow);
+      const p = planConnection(flow, check(0), check(2), mode, "nb");
+      if (!p.ok) throw new Error(p.message);
+      expect(p.patch).toEqual({
+        conditions: [
+          {
+            condition: mode === "any" ? "or" : "and",
+            conditions: [afterSix, beforeNoon],
+          },
+          weekday,
+        ],
+      });
+      for (const i of [0, 1])
+        expect(run({ ...flow, ...p.patch }, i).status).toBe(
+          mode === "any" ? "completed" : "stopped",
+        );
+      expect(flow).toEqual(before);
+    },
+  );
+  it.each([
+    { condition: "or", conditions: [afterSix, beforeNoon], alias: "Window" },
+    { or: [afterSix, beforeNoon], alias: "Window" },
+  ])(
+    "extends an existing OR group without nesting, changing syntax or losing extras",
+    (group) => {
+      const config = { ...flow, conditions: [weekday, group] };
+      const p = planConnection(config, check(1), check(0), "any", "en");
+      expect(p.ok && p.patch.conditions).toEqual([
+        {
+          ...group,
+          ["or" in group ? "or" : "conditions"]: [
+            afterSix,
+            beforeNoon,
+            weekday,
+          ],
+        },
+      ]);
+    },
+  );
+  it.each(["then", "else"] as const)(
+    "turns a global requirement into a local %s branch in place",
+    (mode) => {
+      const c = { ...flow, conditions: [weekday, afterSix] };
+      const p = planConnection(c, check(1), action(1), mode, "en");
+      if (!p.ok) throw new Error(p.message);
+      expect(p.patch.conditions).toEqual([weekday]);
+      expect(p.patch.actions).toEqual([
+        first,
+        {
+          if: [afterSix],
+          then: [],
+          else: [],
+          [mode]: [second],
+        },
+        third,
+      ]);
+      for (const i of [0, 1]) {
+        const r = run({ ...c, ...p.patch }, i);
+        expect(r.status).toBe("completed");
+        expect(r.events.at(-1)?.at).toBe(
+          i === (mode === "then" ? 1 : 0) ? 6000 : 4000,
+        );
+      }
+    },
+  );
+  it("appends to both sides of a decision from either direction and keeps branch settings", () => {
+    const block = {
+      alias: "Decision",
+      if: [afterSix],
+      then: [first],
+      note: "Preserve",
+    };
+    const c = { ...flow, conditions: [], actions: [second, block, third] };
+    const p = planConnection(c, action(1), action(0), "else", "nb");
+    if (!p.ok) throw new Error(p.message);
+    const q = planConnection(
+      { ...c, ...p.patch },
+      action(0),
+      action(1),
+      "then",
+      "nb",
+    );
+    if (!q.ok) throw new Error(q.message);
+    expect(q.patch.actions).toEqual([
+      { ...block, then: [first, third], else: [second] },
+    ]);
+    expect(run({ ...c, ...q.patch }, 0).events.at(-1)?.at).toBe(2000);
+    expect(run({ ...c, ...q.patch }, 1).events.at(-1)?.at).toBe(4000);
+  });
+  it("adds to an existing parallel block and rejoins at the longest branch", () => {
+    const block = { alias: "All", parallel: [first, { sequence: [second] }] };
+    const c = { ...flow, conditions: [], actions: [third, block] };
+    const p = planConnection(c, action(1), action(0), "parallel", "nb");
+    if (!p.ok) throw new Error(p.message);
+    expect(p.patch.actions).toEqual([
+      { ...block, parallel: [...block.parallel, { sequence: [third] }] },
+    ]);
+    expect(run({ ...c, ...p.patch }, 0).events.at(-1)?.at).toBe(3000);
+  });
+  it("assigns a stable, unique event id and restricts only the target action", () => {
+    const c = {
+      ...flow,
+      triggers: [morning, { ...evening, id: "smarti_event_1" }],
+      conditions: [weekday],
+    };
+    const before = structuredClone(c);
+    const p = planConnection(c, trigger(0), action(1), "event", "nb");
+    if (!p.ok) throw new Error(p.message);
+    const eventId = p.patch.triggers[0].id;
+    expect(eventId).toBe("smarti_event_2");
+    expect(p.patch).toEqual({
+      triggers: [{ ...morning, id: eventId }, c.triggers[1]],
+      actions: [
+        first,
+        {
+          if: [{ condition: "trigger", id: eventId }],
+          then: [second],
+          else: [],
+        },
+        third,
+      ],
+    });
+    expect(run({ ...c, ...p.patch }, 0).events.at(-1)?.at).toBe(6000);
+    expect(run({ ...c, ...p.patch }, 1).events.at(-1)?.at).toBe(4000);
+    expect(c).toEqual(before);
+  });
+  it("keeps global requirements in place when the chosen action is unreachable", () => {
+    const c = { ...flow, actions: [{ stop: "End" }, first] };
+    expect(planConnection(c, check(0), action(1), "then", "nb").ok).toBe(false);
+    expect(planConnection(c, trigger(1), action(1), "event", "nb").ok).toBe(
+      false,
+    );
+    const d = { ...flow, actions: [{ stop: "End", enabled: false }, first] };
+    expect(planConnection(d, check(0), action(1), "else", "nb").ok).toBe(true);
+  });
+  it("reuses a unique explicit trigger id without rewriting triggers or unrelated templates", () => {
+    const c = {
+      ...flow,
+      triggers: [morning, { ...evening, id: "night" }],
+      actions: [first, { delay: "{{ trigger.id }}" }],
+    };
+    const p = planConnection(c, trigger(1), action(0), "event", "en");
+    if (!p.ok) throw new Error(p.message);
+    expect(p.patch.triggers).toBeUndefined();
+    expect(p.patch.actions[0].if).toEqual([
+      { condition: "trigger", id: "night" },
+    ]);
+    expect(p.patch.actions[1]).toEqual(c.actions[1]);
+  });
+  it.each([
+    { triggers: [morning] },
+    { triggers: [{ ...morning, enabled: false }, evening] },
+    { triggers: [morning, { triggers: [evening] }] },
+    {
+      triggers: [
+        { ...morning, id: "same" },
+        { ...evening, id: "same" },
+      ],
+    },
+    { triggers: [morning, { ...evening, id: "0" }] },
+    { conditions: [{ condition: "trigger", id: "0" }] },
+    {
+      actions: [first, { if: [{ condition: "trigger", id: ["0"] }], then: [] }],
+    },
+    { actions: [first, { delay: "{{ trigger.id }}" }] },
+    { actions: [{ variables: { a: 0 } }] },
+  ])(
+    "does not rewrite a used implicit id, ambiguous start or unsafe target %j",
+    (patch) => {
+      expect(
+        planConnection(
+          { ...flow, ...patch },
+          trigger(0),
+          action(0),
+          "event",
+          "en",
+        ).ok,
+      ).toBe(false);
+    },
+  );
+  it.each([
+    { ...afterSix, enabled: false },
+    { or: [afterSix, { ...beforeNoon, enabled: false }] },
+    { condition: "template", value_template: "{{ ready }}" },
+    { condition: "numeric_state", above: "{{ value }}" },
+    { condition: "or", conditions: [] },
+  ])("rejects disabled, empty or template-dependent conditions %j", (row) => {
+    const config = { ...flow, conditions: [row, weekday] };
+    expect(planConnection(config, check(0), check(1), "any", "nb").ok).toBe(
+      false,
+    );
+    expect(planConnection(config, check(1), check(0), "all", "nb").ok).toBe(
+      false,
+    );
+    expect(planConnection(config, check(0), action(0), "then", "nb").ok).toBe(
+      false,
+    );
+  });
+  it.each([
+    { stop: "End" },
+    { variables: { x: 1 } },
+    { delay: "{{ amount }}" },
+    { wait_template: "{{ ready }}" },
+    { action: "switch.turn_on", response_variable: "status" },
+  ])(
+    "never moves actions across scope-sensitive steps %j or into disabled branches",
+    (row) => {
+      const decision = { if: [afterSix], then: [first] };
+      const parallel = { parallel: [first, second] };
+      const c = (actions: any[]) => ({ ...flow, actions });
+      for (const [source, mode] of [
+        [decision, "else"],
+        [parallel, "parallel"],
+      ] as const) {
+        for (const actions of [
+          [source, row, second],
+          [source, row],
+          [{ ...source, enabled: false }, second],
+        ])
+          expect(
+            planConnection(
+              c(actions),
+              action(0),
+              action(actions.length - 1),
+              mode,
+              "nb",
+            ).ok,
+          ).toBe(false);
+      }
+      expect(
+        planConnection(c([row]), check(0), action(0), "then", "nb").ok,
+      ).toBe(false);
+    },
+  );
 });

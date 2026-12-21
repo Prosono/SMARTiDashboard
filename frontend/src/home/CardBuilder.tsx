@@ -7,6 +7,7 @@ import {
   ChevronRight,
   LayoutDashboard,
   Lightbulb,
+  MousePointerClick,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -45,6 +46,7 @@ import {
   photoImages,
 } from "./CardPresentation";
 import { ConfiguredHomeCard } from "./ConfiguredHomeCard";
+import { CardLivePreview } from "./CardLivePreview";
 import { EquipmentArtwork } from "./EquipmentArtwork";
 import { DeviceArtwork } from "./DeviceArtwork";
 import { InSettingsDialog, SettingsDialog } from "./SettingsDialog";
@@ -63,6 +65,13 @@ import { ambientGlyph, ClockFace, useSky } from "./AmbientCard";
 import { useWallTime } from "./useWallTime";
 import { cardTone } from "./cardToneModel";
 import { lightCardStyle } from "./lightCardModel";
+import {
+  buttonActions,
+  buttonLabel,
+  isPressButton,
+  needsConfirmation,
+  type ButtonAction,
+} from "./buttonCardModel";
 
 export type CardSelection = { base?: HomeGridCard; config: CardConfig };
 type Stage = "start" | "devices" | "widgets" | "ambient" | "configure";
@@ -180,6 +189,12 @@ function deviceGroup(c: Control) {
     return "security";
   return "other";
 }
+function actionGroup(c: Control) {
+  if (isPressButton(c)) return "buttons";
+  if (c.domain === "scene" || c.domain === "script") return "scenes";
+  if (c.domain === "switch") return "switches";
+  return deviceGroup(c);
+}
 export function CardBuilder({
   home,
   lang,
@@ -214,13 +229,15 @@ export function CardBuilder({
     if (scroll) scroll.scrollTop = 0;
   }, [stage]);
   const [intent, setIntent] = useState<
-    "device" | "graph" | "widget" | "ambient"
+    "device" | "graph" | "button" | "widget" | "ambient"
   >(
     isAmbientType(initial?.item.config?.type || "")
       ? "ambient"
-      : initial?.item.config?.type === "graph"
-        ? "graph"
-        : "device",
+      : initial?.item.config?.type === "button"
+        ? "button"
+        : initial?.item.config?.type === "graph"
+          ? "graph"
+          : "device",
   );
   const [base, setBase] = useState<HomeGridCard | undefined>(initial?.card);
   const [config, setConfig] = useState<CardConfig>(() =>
@@ -236,6 +253,7 @@ export function CardBuilder({
   const [limit, setLimit] = useState(60);
   const [returnToConfig, setReturn] = useState(false);
   const source = home.controls.find((c) => c.entity_id === config.sources[0]);
+  const actions = buttonActions(source);
   const selected = home.controls.filter((c) =>
     config.sources.includes(c.entity_id),
   );
@@ -249,26 +267,54 @@ export function CardBuilder({
             (c) =>
               isGraphSource(c) && (!source || compatibleSources(source, c)),
           )
-        : selected.length === 1;
+        : config.type === "button"
+          ? config.sources.length === 1 &&
+            !!config.button_action &&
+            actions.includes(config.button_action)
+          : selected.length === 1;
   const choices = useMemo(
     () =>
       home.controls.filter(
         (c) =>
-          !c.diagnostic &&
+          (intent === "button"
+            ? (!c.diagnostic || isPressButton(c)) && buttonActions(c).length > 0
+            : !c.diagnostic &&
+              (!isPressButton(c) || buttonActions(c).length > 0)) &&
           !["person", "device_tracker", "calendar", "weather"].includes(
             c.domain,
           ),
       ),
-    [home.controls],
+    [home.controls, intent],
   );
   const filtered = choices.filter(
     (c) =>
       (intent !== "graph" || isGraphSource(c)) &&
       (room === "all" || (room === "none" ? !c.area_id : c.area_id === room)) &&
-      (group === "all" || deviceGroup(c) === group) &&
-      `${c.name} ${home.areas.find((a) => a.area_id === c.area_id)?.name || ""}`
+      (group === "all" ||
+        (intent === "button" ? actionGroup(c) : deviceGroup(c)) === group) &&
+      `${c.name} ${c.device_name || ""} ${c.entity_id} ${home.areas.find((a) => a.area_id === c.area_id)?.name || ""}`
         .toLocaleLowerCase()
         .includes(search.toLocaleLowerCase()),
+  );
+  const categories = [
+    ["all", t("Alle", "All")],
+    ...(intent === "button"
+      ? [
+          ["buttons", t("Knapper", "Buttons")],
+          ["scenes", t("Scener og skript", "Scenes and scripts")],
+          ["switches", t("Brytere", "Switches")],
+        ]
+      : []),
+    ["lights", t("Lys", "Lights")],
+    ["climate", t("Klima", "Climate")],
+    ["media", t("Media og rengjøring", "Media and cleaning")],
+    ["security", t("Sikkerhet", "Security")],
+    ["other", t("Annet", "Other")],
+  ].filter(
+    ([id]) =>
+      intent !== "button" ||
+      id === "all" ||
+      choices.some((c) => actionGroup(c) === id),
   );
   const widgets = cards.filter(
     (card) =>
@@ -286,9 +332,11 @@ export function CardBuilder({
     setRoom("all");
     setLimit(60);
     setReturn(false);
-    setConfig(defaultCardConfig());
+    setConfig({
+      ...defaultCardConfig(),
+      type: kind === "graph" || kind === "button" ? kind : "auto",
+    });
     setBase(undefined);
-    if (kind === "graph") setConfig({ ...defaultCardConfig(), type: "graph" });
     setStage(
       kind === "ambient"
         ? "ambient"
@@ -306,6 +354,22 @@ export function CardBuilder({
       });
       return;
     }
+    if (
+      intent === "button" ||
+      (isPressButton(c) && !initial && !returnToConfig)
+    ) {
+      const supported = buttonActions(c);
+      update({
+        type: "button",
+        sources: [c.entity_id],
+        button_action:
+          config.button_action && supported.includes(config.button_action)
+            ? config.button_action
+            : supported[0],
+      });
+      setStage("configure");
+      return;
+    }
     if (!initial && !returnToConfig)
       setBase(
         cards.find((card) =>
@@ -316,13 +380,13 @@ export function CardBuilder({
     setStage("configure");
   }
   const editSources = (graph: boolean) => {
-    setIntent(graph ? "graph" : "device");
+    setIntent(graph ? "graph" : config.type === "button" ? "button" : "device");
     setReturn(true);
     setSearch("");
     setGroup("all");
     setRoom("all");
     setStage("devices");
-    if (graph) update({ type: "graph" });
+    if (graph) update({ type: "graph", button_action: undefined });
   };
   function type(value: CardConfig["type"]) {
     if (isAmbientType(value)) {
@@ -348,7 +412,12 @@ export function CardBuilder({
         : value === "graph"
           ? config.sources
           : config.sources.slice(0, 1);
-    update({ type: value, sources });
+    update({
+      type: value,
+      sources,
+      button_action:
+        value === "button" ? (config.button_action ?? actions[0]) : undefined,
+    });
     if (
       value === "graph" &&
       (!sources.length || !source || !isGraphSource(source))
@@ -366,6 +435,12 @@ export function CardBuilder({
         "Illustration and direct controls",
       ),
       Icon: SlidersHorizontal,
+    },
+    {
+      id: "button" as const,
+      name: t("Knapp", "Button"),
+      description: t("Utfør en valgt handling", "Run a chosen action"),
+      Icon: MousePointerClick,
     },
     {
       id: "compact" as const,
@@ -394,8 +469,10 @@ export function CardBuilder({
       ),
       Icon: ChartNoAxesCombined,
     },
-  ].filter(
-    (choice) => choice.id === "auto" || choice.id === "graph" || !!source,
+  ].filter((choice) =>
+    choice.id === "button"
+      ? actions.length > 0 || config.type === "button"
+      : choice.id === "auto" || choice.id === "graph" || !!source,
   );
   const types = isAmbientType(config.type)
     ? ambientChoices
@@ -478,6 +555,25 @@ export function CardBuilder({
               </p>
             </div>
             <div className="card-builder-intents">
+              <button
+                className="card-intent-button"
+                aria-label={t("Knapp", "Button")}
+                onClick={() => start("button")}
+              >
+                <div className="card-intent-art">
+                  <MousePointerClick size={52} strokeWidth={1.55} />
+                </div>
+                <span>
+                  <strong>{t("Knapp", "Button")}</strong>
+                  <small>
+                    {t(
+                      "Legg en handling på dashbordet, for eksempel å slå på lys eller kjøre en scene.",
+                      "Add a dashboard shortcut to turn on a light, run a scene or press a button.",
+                    )}
+                  </small>
+                </span>
+                <ArrowRight size={20} />
+              </button>
               <button
                 aria-label={t("Klokke og himmel", "Clock and sky")}
                 onClick={() => start("ambient")}
@@ -615,26 +711,36 @@ export function CardBuilder({
             </button>
             <div className="card-builder-intro">
               <h3>
-                {intent === "graph"
+                {intent === "button"
                   ? t(
-                      "Hvilke målinger vil du sammenligne?",
-                      "Which readings would you like to compare?",
+                      "Hva skal knappen styre?",
+                      "What should the button control?",
                     )
-                  : t(
-                      "Hvilken enhet vil du legge til?",
-                      "Which device would you like to add?",
-                    )}
+                  : intent === "graph"
+                    ? t(
+                        "Hvilke målinger vil du sammenligne?",
+                        "Which readings would you like to compare?",
+                      )
+                    : t(
+                        "Hvilken enhet vil du legge til?",
+                        "Which device would you like to add?",
+                      )}
               </h3>
               <p>
-                {intent === "graph"
+                {intent === "button"
                   ? t(
-                      "Velg opptil seks kilder med sammenlignbare enheter. W/kW og °C/°F tilpasses automatisk.",
-                      "Choose up to six sources with comparable units. W/kW and °C/°F are converted automatically.",
+                      "Velg en enhet, scene eller et skript. Du velger handling i neste steg.",
+                      "Choose a device, scene or script. Pick the action in the next step.",
                     )
-                  : t(
-                      "Finn enheten i rommet sitt, eller søk etter navnet.",
-                      "Find the device in its room, or search by name.",
-                    )}
+                  : intent === "graph"
+                    ? t(
+                        "Velg opptil seks kilder med sammenlignbare enheter. W/kW og °C/°F tilpasses automatisk.",
+                        "Choose up to six sources with comparable units. W/kW and °C/°F are converted automatically.",
+                      )
+                    : t(
+                        "Finn enheten i rommet sitt, eller søk etter navnet.",
+                        "Find the device in its room, or search by name.",
+                      )}
               </p>
             </div>
             <div className="card-builder-filters">
@@ -675,14 +781,7 @@ export function CardBuilder({
               role="group"
               aria-label={t("Enhetstype", "Device category")}
             >
-              {[
-                ["all", t("Alle", "All")],
-                ["lights", t("Lys", "Lights")],
-                ["climate", t("Klima", "Climate")],
-                ["media", t("Media og rengjøring", "Media and cleaning")],
-                ["security", t("Sikkerhet", "Security")],
-                ["other", t("Annet", "Other")],
-              ].map(([id, label]) => (
+              {categories.map(([id, label]) => (
                 <button
                   key={id}
                   aria-pressed={group === id}
@@ -743,7 +842,11 @@ export function CardBuilder({
                     data-selected={checked}
                   >
                     <span className="card-device-art">
-                      {c.domain === "sensor" ? (
+                      {isPressButton(c) ? (
+                        <MousePointerClick size={45} strokeWidth={1.4} />
+                      ) : c.domain === "scene" || c.domain === "script" ? (
+                        <Sparkles size={45} strokeWidth={1.4} />
+                      ) : c.domain === "sensor" ? (
                         <CardSourceGlyph c={c} />
                       ) : (
                         <EquipmentArtwork
@@ -754,6 +857,10 @@ export function CardBuilder({
                     </span>
                     <strong>{c.name}</strong>
                     <small id={`${sourceIds}-${c.entity_id}-room`}>
+                      {c.device_name &&
+                        c.device_name !== c.name &&
+                        intent === "button" &&
+                        c.device_name + " · "}
                       {home.areas.find((area) => area.area_id === c.area_id)
                         ?.name || t("Uten rom", "No room")}
                     </small>
@@ -763,13 +870,22 @@ export function CardBuilder({
                     >
                       {incompatible
                         ? t("Annen måleenhet", "Different measurement unit")
-                        : c.domain === "sensor"
-                          ? `${usable(c) && numeric(c) !== null ? reading(c, lang) : "—"}${controlUnit(c) ? "" : " "}`
-                          : controlState(
-                              c,
-                              usable(c) ? c.state : c.availability,
-                              lang,
-                            )}
+                        : isPressButton(c) ||
+                            ["scene", "script"].includes(c.domain)
+                          ? !usable(c)
+                            ? t("Utilgjengelig", "Unavailable")
+                            : c.domain === "scene"
+                              ? t("Scene", "Scene")
+                              : c.domain === "script"
+                                ? t("Skript", "Script")
+                                : t("Knapp", "Button")
+                          : c.domain === "sensor"
+                            ? `${usable(c) && numeric(c) !== null ? reading(c, lang) : "—"}${controlUnit(c) ? "" : " "}`
+                            : controlState(
+                                c,
+                                usable(c) ? c.state : c.availability,
+                                lang,
+                              )}
                     </span>
                     {checked && (
                       <Check className="card-option-check" size={19} />
@@ -780,10 +896,15 @@ export function CardBuilder({
             </div>
             {!filtered.length && (
               <p className="card-builder-empty">
-                {t(
-                  "Ingen enheter passer til søket. Prøv et annet navn eller rom.",
-                  "No devices match. Try another name or room.",
-                )}
+                {intent === "button" && !choices.length
+                  ? t(
+                      "Ingen handlinger er tilgjengelige for denne kontoen.",
+                      "There are no actions available to this account.",
+                    )
+                  : t(
+                      "Ingen enheter passer til søket. Prøv et annet navn eller rom.",
+                      "No devices match. Try another name or room.",
+                    )}
               </p>
             )}
             {filtered.length > limit && (
@@ -872,14 +993,18 @@ export function CardBuilder({
                     return;
                   }
                   setIntent(
-                    config.type === "graph"
-                      ? "graph"
-                      : base && !base.entityId
-                        ? "widget"
-                        : "device",
+                    config.type === "button"
+                      ? "button"
+                      : config.type === "graph"
+                        ? "graph"
+                        : base && !base.entityId
+                          ? "widget"
+                          : "device",
                   );
                   setStage(
-                    base && !base.entityId && config.type !== "graph"
+                    base &&
+                      !base.entityId &&
+                      !["graph", "button"].includes(config.type)
                       ? "widgets"
                       : "devices",
                   );
@@ -928,6 +1053,41 @@ export function CardBuilder({
                     ))}
                   </div>
                 </fieldset>
+                {config.type === "button" && actions.length > 0 && (
+                  <div className="card-button-options">
+                    <label className="card-title-field">
+                      {t("Handling ved trykk", "Tap action")}
+                      <select
+                        value={config.button_action}
+                        onChange={(event) =>
+                          update({
+                            button_action: event.target.value as ButtonAction,
+                          })
+                        }
+                      >
+                        {!sourcesValid && (
+                          <option value={config.button_action} disabled>
+                            {t("Velg handling", "Choose action")}
+                          </option>
+                        )}
+                        {actions.map((action) => (
+                          <option key={action} value={action}>
+                            {buttonLabel(action, lang)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {config.button_action &&
+                      needsConfirmation(config.button_action) && (
+                        <small>
+                          {t(
+                            "Du blir bedt om å bekrefte før handlingen utføres.",
+                            "You’ll be asked to confirm before the action runs.",
+                          )}
+                        </small>
+                      )}
+                  </div>
+                )}
                 <label className="card-title-field">
                   {t("Navn på kortet", "Card title")}
                   <input
@@ -991,7 +1151,11 @@ export function CardBuilder({
                 {(config.sources.length > 0 || config.type === "graph") && (
                   <section className="card-builder-source-summary">
                     <div>
-                      <strong>{t("Datakilder", "Data sources")}</strong>
+                      <strong>
+                        {config.type === "button"
+                          ? t("Valgt enhet", "Selected device")
+                          : t("Datakilder", "Data sources")}
+                      </strong>
                       <button
                         onClick={() => editSources(config.type === "graph")}
                       >
@@ -1104,6 +1268,7 @@ export function CardBuilder({
                     data-card-image={previewConfig.image}
                   >
                     {previewConfig.type !== "picture" &&
+                      previewConfig.type !== "button" &&
                       cardImageURL(previewConfig.image) &&
                       cardImages.find(
                         (choice) => choice.id === previewConfig.image,
@@ -1126,14 +1291,16 @@ export function CardBuilder({
                       )}
                     <div className="home-canvas-content" inert>
                       <InSettingsDialog.Provider value={false}>
-                        <ConfiguredHomeCard
-                          config={previewConfig}
-                          home={home}
-                          offline={offline}
-                          lang={lang}
-                          original={base?.content}
-                          originalEntity={base?.entityId}
-                        />
+                        <CardLivePreview.Provider value={false}>
+                          <ConfiguredHomeCard
+                            config={previewConfig}
+                            home={home}
+                            offline={offline}
+                            lang={lang}
+                            original={base?.content}
+                            originalEntity={base?.entityId}
+                          />
+                        </CardLivePreview.Provider>
                       </InSettingsDialog.Provider>
                     </div>
                   </div>
@@ -1148,10 +1315,15 @@ export function CardBuilder({
             </div>
             {!sourcesValid && (
               <p role="alert">
-                {t(
-                  "Velg tilgjengelige datakilder med sammenlignbare måleenheter.",
-                  "Choose available data sources with comparable units.",
-                )}
+                {config.type === "button"
+                  ? t(
+                      "Velg en enhet og en tilgjengelig handling.",
+                      "Choose a device and an available action.",
+                    )
+                  : t(
+                      "Velg tilgjengelige datakilder med sammenlignbare måleenheter.",
+                      "Choose available data sources with comparable units.",
+                    )}
               </p>
             )}
             <footer className="card-builder-footer">
