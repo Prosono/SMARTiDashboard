@@ -67,12 +67,12 @@ test("connect cards without dragging and reload the actual Home Assistant branch
   const studio = page.locator(".flow-studio");
   const viewport = studio.locator(".canvas-viewport");
   const fit = async () => {
-    expect(
-      await studio.evaluate((el) => el.scrollWidth - el.clientWidth),
-    ).toBeLessThanOrEqual(1);
-    expect(
-      await viewport.evaluate((el) => el.scrollWidth - el.clientWidth),
-    ).toBeLessThanOrEqual(1);
+    // ResizeObserver updates the phone stack on the frame after a resize.
+    for (const area of [studio, viewport]) {
+      await expect
+        .poll(() => area.evaluate((el) => el.scrollWidth - el.clientWidth))
+        .toBeLessThanOrEqual(1);
+    }
   };
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
